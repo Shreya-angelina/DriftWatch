@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+
+# Env + local data
+.env
+.env.*
+!.env.example
+backend/storage/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+
+*.csv

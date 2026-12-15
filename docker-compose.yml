@@ -1,0 +1,67 @@
+name: driftwatch
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-driftwatch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-driftwatch}
+      POSTGRES_DB: ${POSTGRES_DB:-driftwatch}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-driftwatch}:${POSTGRES_PASSWORD:-driftwatch}@db:5432/${POSTGRES_DB:-driftwatch}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      STORAGE_DIR: /data/storage
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      # Optional: require X-API-Key on every API call (also set VITE_API_KEY below).
+      API_KEY: ${API_KEY:-}
+      # Optional: Slack-compatible webhook called when alerts fire.
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_MIN_SEVERITY: ${ALERT_WEBHOOK_MIN_SEVERITY:-warning}
+      # Optional: auto-ingest files dropped into the inbox folder (see README).
+      INBOX_ENABLED: ${INBOX_ENABLED:-false}
+      # Set to true if --reload misses edits on Windows/macOS bind mounts.
+      WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-false}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - ./backend:/app
+      - storage:/data/storage
+    depends_on:
+      db:
+        condition: service_healthy
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    environment:
+      # Used by the BROWSER, so it must be reachable from your machine, not from inside Docker.
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+      VITE_API_KEY: ${VITE_API_KEY:-}
+      VITE_USE_POLLING: ${VITE_USE_POLLING:-false}
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  storage:

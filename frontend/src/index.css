@@ -1,0 +1,88 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    background: #fafafa;
+    color-scheme: light;
+  }
+
+  body {
+    @apply bg-obsidian font-sans text-sm text-ink antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-semibold tracking-display text-ink;
+  }
+
+  ::selection {
+    background: rgba(99, 102, 241, 0.18);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #d4d1ca transparent;
+  }
+}
+
+@layer components {
+  /* Luminous glassmorphic surface: hairline border, soft diffused shadow, specular edge. */
+  .dw-card {
+    position: relative;
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    outline: 1px solid rgba(17, 17, 17, 0.05);
+    outline-offset: -1px;
+    border-radius: 20px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.52) 100%);
+    -webkit-backdrop-filter: blur(26px) saturate(150%);
+    backdrop-filter: blur(26px) saturate(150%);
+    box-shadow:
+      0 10px 30px -12px rgba(24, 24, 27, 0.08),
+      0 1px 2px rgba(24, 24, 27, 0.04);
+  }
+
+  .dw-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 16px;
+    right: 16px;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.9) 50%,
+      transparent 100%
+    );
+  }
+
+  .dw-section {
+    @apply rounded-2xl border border-hairline bg-graphite-raised/70;
+  }
+
+  .dw-metric {
+    @apply font-mono tabular-nums tracking-tight;
+  }
+
+  .dw-label {
+    @apply text-2xs font-medium uppercase tracking-[0.08em] text-ink-faint;
+  }
+}
+
+/* Showcase: hide the scrollbar so sections are a true 100vw, and snap loosely to them. */
+html.dw-showcase {
+  scrollbar-width: none;
+  scroll-snap-type: y proximity;
+}
+html.dw-showcase::-webkit-scrollbar {
+  display: none;
+}
+html.dw-showcase.dw-scrolling {
+  scroll-snap-type: none;
+}
