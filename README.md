@@ -10,8 +10,7 @@ DriftWatch is an AI model monitoring platform that helps identify when machine l
 
 ## Preview
 
-<!-- Add your dashboard screenshot here -->
-<!-- Example: ![DriftWatch Dashboard](screenshots/dashboard.png) -->
+<img width="959" height="496" alt="image" src="https://github.com/user-attachments/assets/d7598eca-2958-4b06-9d85-26c5b4a631e2" />
 
 ---
 
@@ -91,7 +90,7 @@ DriftWatch is an AI model monitoring platform that helps identify when machine l
 Clone the repository:
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/DriftWatch.git
+git clone https://github.com/Shreya-angelina/DriftWatch.git
 cd DriftWatch
 ```
 
