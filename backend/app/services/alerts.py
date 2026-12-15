@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError
-from app.models import Alert, AlertRule, DriftResult, MonitoringBatch, PerformanceMetric
+from app.models import Alert, AlertRule, DriftResult, MLModel, MonitoringBatch, PerformanceMetric
 from app.models.enums import (
     AlertMetric,
     AlertOperator,
@@ -160,8 +160,12 @@ def list_alerts(
     severity: AlertSeverity | None = None,
     limit: int = 50,
     offset: int = 0,
+    visibility_clause: Any = None,
 ) -> list[Alert]:
     query = select(Alert).order_by(Alert.created_at.desc()).limit(limit).offset(offset)
+    if visibility_clause is not None:
+        visible_ids = select(MLModel.id).where(visibility_clause)
+        query = query.where(Alert.model_id.in_(visible_ids))
     if model_id:
         query = query.where(Alert.model_id == model_id)
     if status:

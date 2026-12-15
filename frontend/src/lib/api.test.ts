@@ -81,4 +81,15 @@ describe('api client', () => {
     const { api } = await load()
     await expect(api.deleteAlertRule('r1')).resolves.toBeUndefined()
   })
+
+  it('attaches X-CSRF-Token on mutating requests when dw_csrf_token cookie is present', async () => {
+    document.cookie = 'dw_csrf_token=csrf-abc-123; path=/'
+    const fetch = mockFetch({ id: 'm1' }, 201)
+    const { api } = await load()
+    await api.deleteModel('m1')
+    const init = fetch.mock.calls[0][1]
+    expect(init.credentials).toBe('include')
+    expect((init.headers as Headers).get('X-CSRF-Token')).toBe('csrf-abc-123')
+    document.cookie = 'dw_csrf_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
+  })
 })

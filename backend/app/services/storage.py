@@ -9,6 +9,7 @@ from fastapi import UploadFile
 
 from app.core.config import settings
 from app.core.errors import PayloadTooLarge, ValidationFailed
+from app.core.security import decrypt_bytes, encrypt_bytes
 from app.services.tables import ALLOWED_SUFFIXES
 
 _CHUNK = 1024 * 1024
@@ -44,20 +45,28 @@ def save_upload(upload: UploadFile, subdir: str) -> StoredFile:
     target.parent.mkdir(parents=True, exist_ok=True)
 
     digest, size = hashlib.sha256(), 0
+    chunks: list[bytes] = []
     try:
-        with target.open("wb") as handle:
-            while chunk := upload.file.read(_CHUNK):
-                size += len(chunk)
-                if size > settings.max_upload_bytes:
-                    raise PayloadTooLarge(f"File exceeds the {settings.max_upload_mb} MB limit.")
-                digest.update(chunk)
-                handle.write(chunk)
+        while chunk := upload.file.read(_CHUNK):
+            size += len(chunk)
+            if size > settings.max_upload_bytes:
+                raise PayloadTooLarge(f"File exceeds the {settings.max_upload_mb} MB limit.")
+            digest.update(chunk)
+            chunks.append(chunk)
         if size == 0:
             raise ValidationFailed("The uploaded file is empty.")
+        raw = b"".join(chunks)
+        payload = encrypt_bytes(raw) if settings.encrypt_stored_files else raw
+        target.write_bytes(payload)
     except Exception:
         target.unlink(missing_ok=True)
         raise
     return StoredFile(relative, target, filename, size, digest.hexdigest())
+
+
+def read_decrypted_bytes(path: Path) -> bytes:
+    """Read a stored file and transparently decrypt it if encrypted."""
+    return decrypt_bytes(path.read_bytes())
 
 
 def delete_file(relative_path: str | None) -> None:

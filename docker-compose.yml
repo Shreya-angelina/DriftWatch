@@ -8,6 +8,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-driftwatch}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-driftwatch}
       POSTGRES_DB: ${POSTGRES_DB:-driftwatch}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -27,6 +28,14 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       STORAGE_DIR: /data/storage
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-true}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
+      ENCRYPT_STORED_FILES: ${ENCRYPT_STORED_FILES:-true}
+      DB_SSL_MODE: ${DB_SSL_MODE:-}
+      ALLOW_SELF_REGISTRATION: ${ALLOW_SELF_REGISTRATION:-true}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       # Optional: require X-API-Key on every API call (also set VITE_API_KEY below).
       API_KEY: ${API_KEY:-}
       # Optional: Slack-compatible webhook called when alerts fire.

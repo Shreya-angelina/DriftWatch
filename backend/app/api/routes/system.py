@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from app.api.deps import Principal, get_current_principal
 from app.core.config import settings
 from app.db.session import get_db
 from app.schemas.system import HealthResponse, OverviewSummary
@@ -30,5 +31,8 @@ def health(db: Session = Depends(get_db)) -> HealthResponse:
 
 
 @router.get("/overview/summary", response_model=OverviewSummary, summary="Registry-wide counts")
-def overview_summary(db: Session = Depends(get_db)) -> OverviewSummary:
+def overview_summary(
+    _: Principal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+) -> OverviewSummary:
     return build_overview(db)

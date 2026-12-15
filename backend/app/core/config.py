@@ -3,6 +3,8 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_DEV_FALLBACK_SEED = "driftwatch-insecure-dev-only-key-do-not-use-in-production"
+
 
 class Settings(BaseSettings):
     """Application settings, loaded from environment variables (and backend/.env locally)."""
@@ -20,9 +22,39 @@ class Settings(BaseSettings):
     db_max_overflow: int = 10
     db_init_max_attempts: int = 8
     db_init_retry_seconds: float = 2.0
+    db_ssl_mode: str | None = None  # e.g. "require", "verify-full"
+    db_statement_timeout_ms: int = 30000
 
-    # Optional shared secret. When set, every /api/v1 route except /health* requires an
-    # `X-API-Key` header (or `?api_key=` for browser-opened links such as the Evidently report).
+    # --- Security & Authentication ---
+    # Secure-by-default: require authentication on all /api/v1 routes except /health* and /auth/*.
+    auth_required: bool = True
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 7
+
+    # Application-level encryption for PII and stored datasets/batches.
+    data_encryption_key: str = ""
+    encrypt_stored_files: bool = True
+
+    # Cookie & transport security (automatically hardened when ENVIRONMENT=production).
+    cookie_secure: bool | None = None
+    cookie_samesite: str = "lax"
+    hsts_enabled: bool | None = None
+    docs_enabled: bool | None = None
+
+    # Rate limiting & brute-force protection.
+    rate_limit_auth_requests: int = 10
+    rate_limit_window_seconds: int = 60
+    max_failed_logins: int = 5
+    lockout_minutes: int = 15
+
+    # Registration & optional initial admin bootstrap via environment variables.
+    allow_self_registration: bool = True
+    bootstrap_admin_email: str | None = None
+    bootstrap_admin_password: str | None = None
+
+    # Optional legacy/automation shared secret. When set, X-API-Key is also accepted.
     api_key: str | None = None
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -70,6 +102,52 @@ class Settings(BaseSettings):
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.lower() == "production"
+
+    @property
+    def is_cookie_secure(self) -> bool:
+        return self.cookie_secure if self.cookie_secure is not None else self.is_production
+
+    @property
+    def is_hsts_enabled(self) -> bool:
+        return self.hsts_enabled if self.hsts_enabled is not None else self.is_production
+
+    @property
+    def is_docs_enabled(self) -> bool:
+        return self.docs_enabled if self.docs_enabled is not None else not self.is_production
+
+    @property
+    def effective_jwt_secret(self) -> str:
+        return self.jwt_secret_key or _DEV_FALLBACK_SEED
+
+    @property
+    def effective_encryption_secret(self) -> str:
+        return self.data_encryption_key or self.jwt_secret_key or _DEV_FALLBACK_SEED
+
+    def validate_security_settings(self) -> list[str]:
+        """Validate security configuration; raise in production if unsafe, return warnings in dev."""
+        warnings: list[str] = []
+        if "*" in self.cors_origin_list:
+            msg = "CORS_ORIGINS must not contain '*' when credentials are enabled."
+            if self.is_production:
+                raise RuntimeError(msg)
+            warnings.append(msg)
+        if not self.jwt_secret_key or len(self.jwt_secret_key) < 32:
+            msg = "JWT_SECRET_KEY must be set to at least 32 characters."
+            if self.is_production:
+                raise RuntimeError(msg)
+            warnings.append(f"{msg} Using insecure development fallback.")
+        if not self.data_encryption_key or len(self.data_encryption_key) < 32:
+            msg = "DATA_ENCRYPTION_KEY must be set to at least 32 characters."
+            if self.is_production:
+                raise RuntimeError(msg)
+            warnings.append(f"{msg} Using development fallback.")
+        if self.is_production and not self.auth_required:
+            raise RuntimeError("AUTH_REQUIRED must be true in production.")
+        return warnings
 
 
 @lru_cache

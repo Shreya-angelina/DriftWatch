@@ -1,0 +1,53 @@
+# Production HTTPS deployment overlay:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Requires JWT_SECRET_KEY (>=32 chars), DATA_ENCRYPTION_KEY (>=32 chars),
+# POSTGRES_PASSWORD, DOMAIN, and CORS_ORIGINS=https://${DOMAIN} in .env.
+
+services:
+  db:
+    ports: []  # Do not expose PostgreSQL publicly in production
+    security_opt:
+      - no-new-privileges:true
+
+  backend:
+    ports: []  # Exposed only via Caddy HTTPS reverse proxy
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      ENVIRONMENT: production
+      AUTH_REQUIRED: "true"
+      COOKIE_SECURE: "true"
+      HSTS_ENABLED: "true"
+      DOCS_ENABLED: "false"
+      ENCRYPT_STORED_FILES: "true"
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required in production}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?DATA_ENCRYPTION_KEY is required in production}
+      DB_SSL_MODE: ${DB_SSL_MODE:-prefer}
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*
+
+  frontend:
+    ports: []
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  caddy_data:
+  caddy_config:

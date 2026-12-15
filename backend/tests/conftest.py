@@ -59,6 +59,7 @@ def client(pg_engine, tmp_path, monkeypatch):
     monkeypatch.setattr(db_session, "SessionLocal", factory)  # used by background processing
     monkeypatch.setattr(settings, "storage_dir", tmp_path)
     monkeypatch.setattr(settings, "evidently_reports", False)  # covered by one dedicated test
+    monkeypatch.setattr(settings, "auth_required", False)  # legacy functional tests; security tests enable auth_required=True
     # No `with`: lifespan (and its real-database init) must not run in tests.
     yield TestClient(app)
     app.dependency_overrides.clear()

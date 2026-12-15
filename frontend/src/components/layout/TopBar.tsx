@@ -1,8 +1,10 @@
 import { motion } from 'framer-motion'
+import { Shield } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 
 import { StatusDot } from '@/components/ui/StatusDot'
 import { useHealth } from '@/hooks/useSystem'
+import { useAuth } from '@/lib/auth'
 import { cn } from '@/lib/cn'
 import { formatMs } from '@/lib/format'
 import type { Tone } from '@/lib/tone'
@@ -20,6 +22,7 @@ function useSystemStatus(): { tone: Tone; label: string } {
 
 export function TopBar() {
   const status = useSystemStatus()
+  const { user } = useAuth()
 
   return (
     <header className="pointer-events-none fixed inset-x-0 top-4 z-40 px-4 md:px-8">
@@ -76,6 +79,17 @@ export function TopBar() {
             <StatusDot tone={status.tone} />
             {status.label}
           </span>
+
+          {user && (
+            <Link
+              to="/security"
+              title="Security & Privacy"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-hairline bg-white/80 px-2.5 text-2xs text-ink-muted transition-colors hover:text-ink"
+            >
+              <Shield className="h-3.5 w-3.5 text-signal-cyan" aria-hidden />
+              <span className="hidden md:inline">{user.role}</span>
+            </Link>
+          )}
         </div>
       </div>
     </header>
