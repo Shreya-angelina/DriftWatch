@@ -117,6 +117,7 @@ export function Corners() {
           <span className="text-[22px] font-medium leading-none tracking-tight text-ink">{pad(active + 1)}</span>
           <span className="text-ink-faint">—</span>
           <span className="text-ink-muted">{pad(SECTIONS.length)}</span>
+          <kbd className="ml-2 hidden rounded border border-hairline px-1.5 py-0.5 text-[10px] text-ink-faint md:inline">J / K</kbd>
         </div>
       )}
     </>

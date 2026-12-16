@@ -9,7 +9,6 @@ import {
 import { createContext, useContext, useRef, type ReactNode } from 'react'
 
 import { cn } from '@/lib/cn'
-import { SECTIONS, scrollToSection } from '@/lib/sections'
 
 const EASE = [0.22, 1, 0.36, 1] as const
 
@@ -80,7 +79,6 @@ export function Section({ id, number, label, title, lead, actions, children, cla
             {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
           </motion.header>
           {children}
-          <NextCue id={id} />
         </motion.div>
       </SectionProgress.Provider>
     </section>
@@ -140,33 +138,5 @@ export function Float({ speed = 1, children, className }: { speed?: number; chil
     <motion.div style={{ y }} className={className}>
       {children}
     </motion.div>
-  )
-}
-
-/** Closes a section with a pointer to the next one, so the page reads as one continuous flow. */
-function NextCue({ id }: { id: string }) {
-  const index = SECTIONS.findIndex((s) => s.id === id)
-  const next = SECTIONS[index + 1]
-  const target = next ?? SECTIONS[0]
-  return (
-    <div className="mt-16 flex justify-center">
-      <button
-        type="button"
-        onClick={() => scrollToSection(target.id)}
-        className="group flex items-center gap-3 rounded-full border border-white/80 bg-white/55 py-2 pl-5 pr-2 text-xs text-ink-muted shadow-glass backdrop-blur-xl transition-colors hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-cyan"
-      >
-        <span>
-          {next ? 'Next' : 'Back to'} <span className="text-ink">{target.label}</span>
-        </span>
-        <motion.span
-          aria-hidden
-          animate={{ y: next ? [0, 3, 0] : [0, -3, 0] }}
-          transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
-          className="flex h-7 w-7 items-center justify-center rounded-full bg-[#111111] text-white"
-        >
-          {next ? '↓' : '↑'}
-        </motion.span>
-      </button>
-    </div>
   )
 }

@@ -1,3 +1,13 @@
+"""repair auth tables created by an older or different schema
+
+Some databases already have a revision "0002" recorded, or a pre-existing ``users`` table, that
+does not match this project's auth tables (``column users.email does not exist``). Alembic then
+thinks nothing is left to do. This revision compares the four auth tables with the models and,
+where one is wrong, drops it (CASCADE) and recreates it. Correct tables are left untouched.
+
+Only sign-in data is affected: users, sessions, audit events and retrain job history.
+"""
+
 import logging
 
 import sqlalchemy as sa

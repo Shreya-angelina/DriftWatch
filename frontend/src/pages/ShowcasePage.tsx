@@ -38,7 +38,8 @@ export default function ShowcasePage() {
     return () => observer.disconnect()
   }, [setActive])
 
-  // Keyboard: 1-5 jump to a section. Native arrow-key scrolling is left alone, and nothing fires while typing or while a dialog is open.
+  // Keyboard: J / K (or Alt+Down / Alt+Up) move between sections, 1-5 jump. Native arrow-key
+  // scrolling is left alone, and nothing fires while typing or while a dialog is open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey) return
@@ -50,6 +51,10 @@ export default function ShowcasePage() {
         e.preventDefault()
         scrollToSection(target.id)
       }
+      if ((e.key === 'j' || e.key === 'J') && !e.altKey) return go(activeRef.current + 1)
+      if ((e.key === 'k' || e.key === 'K') && !e.altKey) return go(activeRef.current - 1)
+      if (e.altKey && e.key === 'ArrowDown') return go(activeRef.current + 1)
+      if (e.altKey && e.key === 'ArrowUp') return go(activeRef.current - 1)
       if (!e.altKey && /^[1-5]$/.test(e.key)) return go(Number(e.key) - 1)
     }
     window.addEventListener('keydown', onKey)
