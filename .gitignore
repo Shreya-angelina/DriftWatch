@@ -20,3 +20,5 @@ backend/storage/
 Thumbs.db
 
 *.csv
+
+SECURITY.md

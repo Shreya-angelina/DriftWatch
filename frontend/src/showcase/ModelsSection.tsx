@@ -1,22 +1,27 @@
 import { motion } from 'framer-motion'
-import { ArrowUpRight, Boxes, Plus } from 'lucide-react'
+import { ArrowUpRight, Plus } from 'lucide-react'
 
 import { Button } from '@/components/ui/Button'
 import { Chip } from '@/components/ui/Chip'
 import { SeverityBadge } from '@/components/ui/SeverityBadge'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { Link } from 'react-router-dom'
+
+import { AttentionPanel } from '@/components/mitigation/AttentionPanel'
+import { UrgencyChip } from '@/components/ui/UrgencyChip'
+import { useAttention } from '@/hooks/useMonitoring'
 import { cn } from '@/lib/cn'
 import { formatNum, timeAgo } from '@/lib/format'
 import { scrollToSection } from '@/lib/sections'
-import type { ModelSummary } from '@/types/api'
+import type { ModelSummary, Urgency } from '@/types/api'
 
 import type { Focus } from './useFocusModel'
+import { FirstRun } from './FirstRun'
 import { Float, Section } from './Section'
 
 const EASE = [0.22, 1, 0.36, 1] as const
 
-function ModelTile({ model, active, index, onPick }: { model: ModelSummary; active: boolean; index: number; onPick: () => void }) {
+function ModelTile({ model, active, index, onPick, urgency }: { model: ModelSummary; active: boolean; index: number; onPick: () => void; urgency?: Urgency }) {
   const latest = model.latest_batch
   return (
     <Float speed={0.5 + (index % 3) * 0.35}>
@@ -26,57 +31,44 @@ function ModelTile({ model, active, index, onPick }: { model: ModelSummary; acti
         viewport={{ amount: 0.2 }}
         transition={{ duration: 0.7, delay: (index % 3) * 0.08, ease: EASE }}
         whileHover={{ y: -5 }}
-        className={cn('dw-card p-5 transition-shadow', active && 'shadow-glass-lg ring-2 ring-[#111111]/80')}
+        className={cn('dw-card group p-5 transition-shadow', active && 'shadow-glass-lg ring-2 ring-[#111111]/80')}
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h3 className="truncate text-[16px] tracking-tightish text-ink">{model.name}</h3>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {model.model_version && <Chip>v{model.model_version}</Chip>}
-              <Chip>{model.task_type}</Chip>
-            </div>
+          <h3 className="min-w-0 truncate text-[16px] tracking-tightish text-ink">{model.name}</h3>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {urgency && urgency !== 'none' && <UrgencyChip urgency={urgency} />}
+            {latest?.health ? <SeverityBadge severity={latest.health} /> : <Chip>no batches</Chip>}
           </div>
-          {latest?.health ? <SeverityBadge severity={latest.health} /> : <Chip>no batches</Chip>}
         </div>
 
-        <dl className="mt-5 grid grid-cols-3 gap-3 border-t border-black/[0.06] pt-4">
-          <div>
-            <dt className="dw-label">Mean PSI</dt>
-            <dd className="dw-metric mt-1 text-[20px]">{formatNum(latest?.drift_score)}</dd>
-          </div>
-          <div>
-            <dt className="dw-label">Batches</dt>
-            <dd className="dw-metric mt-1 text-[20px]">{model.batch_count}</dd>
-          </div>
-          <div>
-            <dt className="dw-label">Alerts</dt>
-            <dd className={cn('dw-metric mt-1 text-[20px]', model.open_alerts > 0 && 'text-signal-amber')}>{model.open_alerts}</dd>
-          </div>
-        </dl>
+        <p className="mt-3 font-mono text-2xs text-ink-muted">
+          PSI {formatNum(latest?.drift_score)} · {model.batch_count} batches ·{' '}
+          <span className={cn(model.open_alerts > 0 && 'text-signal-amber')}>{model.open_alerts} alerts</span>
+        </p>
+        <p className="mt-1 truncate font-mono text-2xs text-ink-faint">
+          {latest ? `${latest.name} · ${timeAgo(latest.created_at)}` : 'Awaiting first batch'}
+        </p>
 
-        <div className="mt-5 flex items-center justify-between gap-2">
-          <span className="truncate font-mono text-2xs text-ink-faint">
-            {latest ? `${latest.name} · ${timeAgo(latest.created_at)}` : 'Awaiting first batch'}
-          </span>
-          <div className="flex shrink-0 gap-1.5">
-            <Link
-              to={`/models/${model.id}`}
-              className="inline-flex h-8 items-center gap-1 rounded-full border border-hairline bg-white/70 px-3 text-xs text-ink-muted transition-colors hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-cyan"
-            >
-              Workspace <ArrowUpRight className="h-3 w-3" aria-hidden />
-            </Link>
-            <Button variant="primary" className="h-8" onClick={onPick}>
-              Analyse
-            </Button>
-          </div>
+        <div className="mt-4 flex gap-1.5 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
+          <Link
+            to={`/models/${model.id}`}
+            className="inline-flex h-8 items-center gap-1 rounded-full border border-hairline bg-white/70 px-3 text-xs text-ink-muted transition-colors hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-cyan"
+          >
+            Workspace <ArrowUpRight className="h-3 w-3" aria-hidden />
+          </Link>
+          <Button variant="primary" className="h-8" onClick={onPick}>
+            Analyse
+          </Button>
         </div>
       </motion.article>
     </Float>
   )
 }
 
-export function ModelsSection({ focus, onRegister }: { focus: Focus; onRegister: () => void }) {
+export function ModelsSection({ focus, onRegister }: { focus: Focus; onRegister?: () => void }) {
   const { models, list, model, select } = focus
+  const attention = useAttention()
+  const urgencyById = Object.fromEntries((attention.data ?? []).map((a) => [a.model_id, a.urgency]))
   return (
     <Section
       id="models"
@@ -85,10 +77,12 @@ export function ModelsSection({ focus, onRegister }: { focus: Focus; onRegister:
       title="Every model, one pulse."
       lead="Health of each registered model's latest batch. Pick one to carry it through drift, history and alerts."
       actions={
-        <Button variant="primary" className="h-10 px-5" onClick={onRegister}>
-          <Plus className="h-3.5 w-3.5" aria-hidden />
-          Register model
-        </Button>
+        onRegister && (
+          <Button variant="primary" className="h-10 px-5" onClick={onRegister}>
+            <Plus className="h-3.5 w-3.5" aria-hidden />
+            Register model
+          </Button>
+        )
       }
     >
       {models.isError ? (
@@ -101,19 +95,14 @@ export function ModelsSection({ focus, onRegister }: { focus: Focus; onRegister:
       ) : models.isPending ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 3 }, (_, i) => (
-            <Skeleton key={i} className="h-[230px] rounded-2xl" />
+            <Skeleton key={i} className="h-[130px] rounded-2xl" />
           ))}
         </div>
       ) : list.length === 0 ? (
-        <div className="dw-card flex flex-col items-center gap-3 p-12 text-center">
-          <Boxes className="h-6 w-6 text-ink-faint" aria-hidden />
-          <p className="text-[15px] text-ink">No models registered yet</p>
-          <p className="max-w-md text-xs leading-5 text-ink-muted">
-            Register one, then upload a reference dataset, create a baseline and send production batches. Or run{' '}
-            <code className="font-mono text-ink">python -m scripts.seed_demo</code>.
-          </p>
-        </div>
+        <FirstRun onRegister={onRegister} />
       ) : (
+        <>
+        <AttentionPanel />
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {list.slice(0, 6).map((m, i) => (
             <ModelTile
@@ -121,6 +110,7 @@ export function ModelsSection({ focus, onRegister }: { focus: Focus; onRegister:
               model={m}
               index={i}
               active={m.id === model?.id}
+              urgency={urgencyById[m.id]}
               onPick={() => {
                 select(m.id)
                 scrollToSection('drift')
@@ -128,6 +118,7 @@ export function ModelsSection({ focus, onRegister }: { focus: Focus; onRegister:
             />
           ))}
         </div>
+        </>
       )}
       {list.length > 6 && (
         <p className="mt-6 text-center text-xs text-ink-muted">

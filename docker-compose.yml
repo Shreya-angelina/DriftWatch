@@ -8,7 +8,6 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-driftwatch}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-driftwatch}
       POSTGRES_DB: ${POSTGRES_DB:-driftwatch}
-      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -28,16 +27,19 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       STORAGE_DIR: /data/storage
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
-      AUTH_REQUIRED: ${AUTH_REQUIRED:-true}
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
-      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
-      ENCRYPT_STORED_FILES: ${ENCRYPT_STORED_FILES:-true}
-      DB_SSL_MODE: ${DB_SSL_MODE:-}
-      ALLOW_SELF_REGISTRATION: ${ALLOW_SELF_REGISTRATION:-true}
-      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
-      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
-      # Optional: require X-API-Key on every API call (also set VITE_API_KEY below).
+      # Sign-in is on by default. The first admin is created at startup; if ADMIN_PASSWORD is
+      # empty, a random one is printed once in the backend log: docker compose logs backend
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
+      SECRET_KEY: ${SECRET_KEY:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@driftwatch.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # Optional machine credential for scripts (X-API-Key header, editor role).
       API_KEY: ${API_KEY:-}
+      # Optional: signed webhook to your training pipeline (see README: Retrain trigger).
+      RETRAIN_WEBHOOK_URL: ${RETRAIN_WEBHOOK_URL:-}
+      RETRAIN_WEBHOOK_SECRET: ${RETRAIN_WEBHOOK_SECRET:-}
+      RETRAIN_AUTO: ${RETRAIN_AUTO:-false}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
       # Optional: Slack-compatible webhook called when alerts fire.
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       ALERT_WEBHOOK_MIN_SEVERITY: ${ALERT_WEBHOOK_MIN_SEVERITY:-warning}
@@ -61,7 +63,6 @@ services:
     environment:
       # Used by the BROWSER, so it must be reachable from your machine, not from inside Docker.
       VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
-      VITE_API_KEY: ${VITE_API_KEY:-}
       VITE_USE_POLLING: ${VITE_USE_POLLING:-false}
     ports:
       - "${FRONTEND_PORT:-5173}:5173"

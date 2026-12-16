@@ -51,15 +51,10 @@ def _name_taken(db: Session, name: str, exclude: uuid.UUID | None = None) -> boo
     return db.scalar(query) is not None
 
 
-def create_model(
-    db: Session, payload: ModelCreate, *, owner_id: uuid.UUID | None = None
-) -> MLModel:
+def create_model(db: Session, payload: ModelCreate) -> MLModel:
     if _name_taken(db, payload.name):
         raise ConflictError(f"A model named '{payload.name}' already exists.")
-    model = MLModel(
-        **payload.model_dump(exclude={"create_default_alert_rules"}),
-        owner_id=owner_id,
-    )
+    model = MLModel(**payload.model_dump(exclude={"create_default_alert_rules"}))
     db.add(model)
     try:
         db.flush()
@@ -185,9 +180,6 @@ def summarise(db: Session, models: list[MLModel]) -> list[ModelSummary]:
     return summaries
 
 
-def list_summaries(db: Session, where_clause=None) -> list[ModelSummary]:
-    stmt = select(MLModel).order_by(MLModel.created_at.desc())
-    if where_clause is not None:
-        stmt = stmt.where(where_clause)
-    models = list(db.scalars(stmt))
+def list_summaries(db: Session) -> list[ModelSummary]:
+    models = list(db.scalars(select(MLModel).order_by(MLModel.created_at.desc())))
     return summarise(db, models)

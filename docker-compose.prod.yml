@@ -1,53 +1,91 @@
-# Production HTTPS deployment overlay:
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-# Requires JWT_SECRET_KEY (>=32 chars), DATA_ENCRYPTION_KEY (>=32 chars),
-# POSTGRES_PASSWORD, DOMAIN, and CORS_ORIGINS=https://${DOMAIN} in .env.
+# Production stack: HTTPS (Caddy) -> static site + API proxy (nginx) -> API -> PostgreSQL.
+# Only ports 80/443 are published. The database sits on a network with no route out or in except
+# from the API.
+#
+#   cp .env.production.example .env.production      # then fill in every value
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+name: driftwatch-prod
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
 
 services:
   db:
-    ports: []  # Do not expose PostgreSQL publicly in production
-    security_opt:
-      - no-new-privileges:true
+    <<: *hardening
+    image: postgres:16-alpine
+    cap_drop: []   # the postgres entrypoint needs to drop privileges itself
+    environment:
+      POSTGRES_USER: driftwatch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: driftwatch
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U driftwatch -d driftwatch"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
   backend:
-    ports: []  # Exposed only via Caddy HTTPS reverse proxy
-    security_opt:
-      - no-new-privileges:true
+    <<: *hardening
+    build: ./backend
+    read_only: true
+    tmpfs: ["/tmp"]
     environment:
+      HOME: /tmp
       ENVIRONMENT: production
-      AUTH_REQUIRED: "true"
+      DATABASE_URL: postgresql+psycopg://driftwatch:${POSTGRES_PASSWORD}@db:5432/driftwatch
+      STORAGE_DIR: /data/storage
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY (32+ random chars)}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?set ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD (12+ chars)}
       COOKIE_SECURE: "true"
-      HSTS_ENABLED: "true"
-      DOCS_ENABLED: "false"
-      ENCRYPT_STORED_FILES: "true"
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required in production}
-      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?DATA_ENCRYPTION_KEY is required in production}
-      DB_SSL_MODE: ${DB_SSL_MODE:-prefer}
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*
+      ALLOWED_HOSTS: ${DOMAIN:?set DOMAIN}
+      CORS_ORIGINS: https://${DOMAIN}
+      PUBLIC_BASE_URL: https://${DOMAIN}
+      TRUSTED_PROXY_COUNT: "2"          # Caddy -> nginx -> API
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      RETRAIN_WEBHOOK_URL: ${RETRAIN_WEBHOOK_URL:-}
+      RETRAIN_WEBHOOK_SECRET: ${RETRAIN_WEBHOOK_SECRET:-}
+      RETRAIN_AUTO: ${RETRAIN_AUTO:-false}
+    volumes: [storage:/data/storage]
+    networks: [data, app]
+    depends_on:
+      db: {condition: service_healthy}
 
-  frontend:
-    ports: []
-    security_opt:
-      - no-new-privileges:true
+  web:
+    <<: *hardening
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    read_only: true
+    tmpfs: ["/tmp"]
+    networks: [app]
+    depends_on: [backend]
 
   caddy:
+    <<: *hardening
     image: caddy:2-alpine
-    restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
-    ports:
-      - "80:80"
-      - "443:443"
+    cap_drop: []
+    cap_add: [NET_BIND_SERVICE]
     environment:
-      DOMAIN: ${DOMAIN:-localhost}
+      DOMAIN: ${DOMAIN}
+    ports: ["80:80", "443:443"]
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - backend
-      - frontend
+    networks: [app]
+    depends_on: [web]
+
+networks:
+  data:
+    internal: true   # no internet access; only db <-> api
+  app: {}
 
 volumes:
+  pgdata:
+  storage:
   caddy_data:
-  caddy_config:

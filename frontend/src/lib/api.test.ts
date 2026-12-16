@@ -34,20 +34,34 @@ describe('api client', () => {
     await expect(api.models()).rejects.toMatchObject({ status: 0, code: 'network_error' })
   })
 
-  it('omits the API key header unless configured', async () => {
-    const fetch = mockFetch([])
-    const { api } = await load()
+  it('sends cookies, never an API key, and the CSRF token only on writes', async () => {
+    const fetch = mockFetch({})
+    const { api, setCsrfToken } = await load()
+    setCsrfToken('tok123')
     await api.models()
+    expect(fetch.mock.calls[0][1].credentials).toBe('include')
     expect((fetch.mock.calls[0][1].headers as Headers).has('X-API-Key')).toBe(false)
+    expect((fetch.mock.calls[0][1].headers as Headers).has('X-CSRF-Token')).toBe(false)
+    await api.logout()
+    expect((fetch.mock.calls[1][1].headers as Headers).get('X-CSRF-Token')).toBe('tok123')
   })
 
-  it('sends X-API-Key and appends it to browser-opened links when configured', async () => {
-    vi.stubEnv('VITE_API_KEY', 's3 cret')
-    const fetch = mockFetch([])
+  it('keeps secrets out of browser-opened links', async () => {
     const { api } = await load()
-    await api.models()
-    expect((fetch.mock.calls[0][1].headers as Headers).get('X-API-Key')).toBe('s3 cret')
-    expect(api.reportUrl('b1')).toMatch(/\/batches\/b1\/report\?api_key=s3%20cret$/)
+    expect(api.reportUrl('b1')).toMatch(/\/batches\/b1\/report$/)
+    expect(api.retrainDatasetUrl('m1', { batches: 2, recentWeight: 2, importance: true })).not.toMatch(/api_key|token/)
+  })
+
+  it('signals a lost session on 401 except during sign-in', async () => {
+    mockFetch({ error: { code: 'unauthorized', message: 'Sign in to continue.' } }, 401)
+    const seen = vi.fn()
+    window.addEventListener('dw:unauthorized', seen)
+    const { api } = await load()
+    await api.models().catch(() => undefined)
+    expect(seen).toHaveBeenCalledTimes(1)
+    await api.login('a@b.co', 'x').catch(() => undefined)
+    expect(seen).toHaveBeenCalledTimes(1)
+    window.removeEventListener('dw:unauthorized', seen)
   })
 
   it('builds query strings, skipping empty filters', async () => {
@@ -80,16 +94,5 @@ describe('api client', () => {
     mockFetch(null, 204)
     const { api } = await load()
     await expect(api.deleteAlertRule('r1')).resolves.toBeUndefined()
-  })
-
-  it('attaches X-CSRF-Token on mutating requests when dw_csrf_token cookie is present', async () => {
-    document.cookie = 'dw_csrf_token=csrf-abc-123; path=/'
-    const fetch = mockFetch({ id: 'm1' }, 201)
-    const { api } = await load()
-    await api.deleteModel('m1')
-    const init = fetch.mock.calls[0][1]
-    expect(init.credentials).toBe('include')
-    expect((init.headers as Headers).get('X-CSRF-Token')).toBe('csrf-abc-123')
-    document.cookie = 'dw_csrf_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
   })
 })

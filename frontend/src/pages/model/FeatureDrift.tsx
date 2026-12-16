@@ -4,6 +4,7 @@ import { ColumnTrend } from '@/components/charts/ColumnTrend'
 import { DistributionChart } from '@/components/charts/DistributionChart'
 import { Card, CardBody, CardHeader } from '@/components/ui/Card'
 import { Chip } from '@/components/ui/Chip'
+import { Segmented } from '@/components/ui/Segmented'
 import { ChartCard } from '@/components/ui/ChartCard'
 import { PsiMeter } from '@/components/ui/PsiMeter'
 import { SeverityBadge } from '@/components/ui/SeverityBadge'
@@ -29,11 +30,22 @@ function summaryLine(summary: Record<string, unknown>): string {
   return top?.[0] ? `top ${top[0].value} ${formatPct(top[0].fraction)} · missing ${formatPct(num('null_fraction'), 1)}` : '—'
 }
 
-export function FeatureDrift({ batch }: { batch: BatchDetail }) {
-  const rows = batch.drift_results
+const RANK: Record<string, number> = { critical: 0, warning: 1, healthy: 2 }
+
+/**
+ * `expandOnClick` keeps the chart closed until a column is clicked (home page); otherwise the first
+ * column is open by default (model page). Rows are always sorted worst-first.
+ */
+export function FeatureDrift({ batch, expandOnClick = false }: { batch: BatchDetail; expandOnClick?: boolean }) {
+  const rows = [...batch.drift_results].sort(
+    (a, b) => (RANK[a.health ?? 'healthy'] ?? 2) - (RANK[b.health ?? 'healthy'] ?? 2) || (b.psi ?? 0) - (a.psi ?? 0),
+  )
   const [selectedId, setSelectedId] = useState<string>()
+  const [view, setView] = useState<'distribution' | 'trend'>('distribution')
   useEffect(() => setSelectedId(undefined), [batch.id])
-  const selected = rows.find((r) => r.id === selectedId) ?? rows.find((r) => r.scope === 'feature') ?? rows[0]
+  const selected = expandOnClick
+    ? rows.find((r) => r.id === selectedId)
+    : (rows.find((r) => r.id === selectedId) ?? rows[0])
   const trend = useColumnHistory(batch.model_id, selected?.column_name)
 
   if (batch.status !== 'completed') {
@@ -54,7 +66,7 @@ export function FeatureDrift({ batch }: { batch: BatchDetail }) {
       <Card>
         <CardHeader
           title="Feature drift"
-          description={`${batch.name} against ${batch.baseline_name}. Ticks mark PSI 0.10 and 0.25.`}
+          description={`${batch.name} against ${batch.baseline_name}, worst first. Ticks mark PSI 0.10 and 0.25.${expandOnClick ? ' Click a column for its chart.' : ''}`}
         />
         <div className="mt-3 overflow-x-auto border-t border-hairline">
           <table className="w-full min-w-[640px] text-left text-xs">
@@ -74,7 +86,7 @@ export function FeatureDrift({ batch }: { batch: BatchDetail }) {
                     <button
                       type="button"
                       aria-pressed={row.id === selected?.id}
-                      onClick={() => setSelectedId(row.id)}
+                      onClick={() => setSelectedId(expandOnClick && row.id === selectedId ? undefined : row.id)}
                       className="flex items-center gap-2 text-left text-[13px] text-ink hover:text-signal-cyan focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-signal-cyan"
                     >
                       {row.column_name}
@@ -100,31 +112,50 @@ export function FeatureDrift({ batch }: { batch: BatchDetail }) {
 
       {selected && (
         <ChartCard
-          title={selected.column_name}
-          description={`Reference vs current · ${summaryLine(selected.reference_summary)} → ${summaryLine(selected.current_summary)}`}
-          legend={[
-            { label: 'Reference', color: VIZ.reference, shape: 'bar' },
-            { label: 'Current', color: VIZ.current, shape: 'bar' },
-          ]}
-          table={{
-            columns: ['Bin', 'Reference', 'Current'],
-            rows: selected.distribution.map((b) => [b.label, formatPct(b.reference, 1), formatPct(b.current, 1)]),
-          }}
+          title={view === 'trend' ? `${selected.column_name} over time` : selected.column_name}
+          description={
+            view === 'trend'
+              ? 'PSI of this column in every batch. Dashed lines mark 0.10 and 0.25.'
+              : `Reference vs current · ${summaryLine(selected.reference_summary)} → ${summaryLine(selected.current_summary)}`
+          }
+          legend={
+            view === 'trend'
+              ? undefined
+              : [
+                  { label: 'Reference', color: VIZ.reference, shape: 'bar' },
+                  { label: 'Current', color: VIZ.current, shape: 'bar' },
+                ]
+          }
+          table={
+            view === 'trend'
+              ? {
+                  columns: ['Batch', 'PSI', 'KS', 'Health'],
+                  rows: (trend.data ?? []).map((p) => [p.name, formatNum(p.psi), formatNum(p.ks_statistic), p.health]),
+                }
+              : {
+                  columns: ['Bin', 'Reference', 'Current'],
+                  rows: selected.distribution.map((b) => [b.label, formatPct(b.reference, 1), formatPct(b.current, 1)]),
+                }
+          }
         >
-          <DistributionChart bins={selected.distribution} />
-        </ChartCard>
-      )}
-
-      {selected && (trend.data?.length ?? 0) > 1 && (
-        <ChartCard
-          title={`${selected.column_name} over time`}
-          description="PSI of this column in every batch. Dashed lines mark 0.10 and 0.25."
-          table={{
-            columns: ['Batch', 'PSI', 'KS', 'Health'],
-            rows: (trend.data ?? []).map((p) => [p.name, formatNum(p.psi), formatNum(p.ks_statistic), p.health]),
-          }}
-        >
-          <ColumnTrend points={trend.data ?? []} />
+          {(trend.data?.length ?? 0) > 1 && (
+            <div className="mb-3 px-1">
+              <Segmented
+                label="Column view"
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: 'distribution', label: 'Distribution' },
+                  { value: 'trend', label: 'Over time' },
+                ]}
+              />
+            </div>
+          )}
+          {view === 'trend' && (trend.data?.length ?? 0) > 1 ? (
+            <ColumnTrend points={trend.data ?? []} />
+          ) : (
+            <DistributionChart bins={selected.distribution} />
+          )}
         </ChartCard>
       )}
     </div>

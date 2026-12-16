@@ -86,3 +86,18 @@ html.dw-showcase::-webkit-scrollbar {
 html.dw-showcase.dw-scrolling {
   scroll-snap-type: none;
 }
+
+/* Reduced motion: no scroll snapping or smooth scrolling, backgrounds stay still. */
+@media (prefers-reduced-motion: reduce) {
+  html.dw-showcase {
+    scroll-snap-type: none;
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

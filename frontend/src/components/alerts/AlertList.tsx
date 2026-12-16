@@ -34,6 +34,11 @@ export function AlertList({ alerts, modelNames }: AlertListProps) {
                     {modelNames[alert.model_id]}
                   </Link>
                 )}
+                {modelNames?.[alert.model_id] && alert.status !== 'resolved' && (
+                  <Link to={`/models/${alert.model_id}?tab=mitigation`} className="text-xs text-ink-muted hover:text-ink hover:underline">
+                    Mitigation →
+                  </Link>
+                )}
               </div>
               <p className="mt-1 text-xs leading-5 text-ink-muted">{alert.message}</p>
               {alert.context.top_features && alert.context.top_features.length > 0 && (

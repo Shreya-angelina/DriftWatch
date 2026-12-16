@@ -18,7 +18,7 @@ import { Float, MaskedHeading, SectionProgress } from './Section'
 
 const EASE = [0.22, 1, 0.36, 1] as const
 
-export function HeroSection({ onRegister }: { onRegister: () => void }) {
+export function HeroSection({ onRegister }: { onRegister?: () => void }) {
   const ref = useRef<HTMLElement>(null)
   const reduced = useReducedMotion()
   const overview = useOverview()
@@ -121,10 +121,12 @@ export function HeroSection({ onRegister }: { onRegister: () => void }) {
             Explore models
             <ArrowDown className="h-3.5 w-3.5" aria-hidden />
           </Button>
-          <Button className="h-11 px-6 text-[13px]" onClick={onRegister}>
-            <Plus className="h-3.5 w-3.5" aria-hidden />
-            Register a model
-          </Button>
+          {onRegister && (
+            <Button className="h-11 px-6 text-[13px]" onClick={onRegister}>
+              <Plus className="h-3.5 w-3.5" aria-hidden />
+              Register a model
+            </Button>
+          )}
         </motion.div>
 
         <dl className="mt-16 grid w-full max-w-4xl grid-cols-2 gap-3 md:grid-cols-4">

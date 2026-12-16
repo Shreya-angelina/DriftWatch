@@ -348,79 +348,60 @@ export interface RetrainOptions {
   importance: boolean
 }
 
-// ---------------------------------------------------------------- Security & Auth
+export type Role = 'viewer' | 'editor' | 'admin'
 
-export type UserRole = 'admin' | 'editor' | 'viewer'
-export type ModelVisibility = 'private' | 'team' | 'public'
-export type ModelPermission = 'viewer' | 'editor'
-export type AuditStatus = 'success' | 'denied' | 'failure'
-
-export interface UserRead {
+export interface AppUser {
   id: string
   email: string
-  full_name: string | null
-  role: UserRole
+  role: Role
   is_active: boolean
   last_login_at: string | null
-  consent_given_at: string | null
-  data_retention_days: number | null
   created_at: string
 }
 
-export interface AuthStatusResponse {
+export interface SessionInfo {
   auth_required: boolean
-  allow_self_registration: boolean
-  authenticated: boolean
-  user: UserRead | null
+  user: AppUser | null
+  role: Role | null
+  csrf_token: string | null
 }
 
-export interface APIKeyRead {
+export interface AuditEvent {
   id: string
-  name: string
-  key_prefix: string
-  scopes: string[]
-  expires_at: string | null
-  last_used_at: string | null
-  revoked_at: string | null
-  created_at: string
-}
-
-export interface APIKeyCreated extends APIKeyRead {
-  secret_key: string
-}
-
-export interface ModelAccessRead {
-  id: string
-  model_id: string
-  user_id: string
-  user_email: string
-  permission: ModelPermission
-  created_at: string
-}
-
-export interface AuditLogRead {
-  id: string
-  user_id: string | null
-  actor_label: string | null
+  at: string
+  email: string | null
   action: string
-  resource_type: string | null
-  resource_id: string | null
-  status: AuditStatus
-  ip_address: string | null
-  details: Record<string, unknown>
+  resource: string | null
+  outcome: string
+  ip: string | null
+}
+
+export interface RetrainJob {
+  id: string
+  batch_id: string | null
+  trigger: 'manual' | 'auto'
+  status: 'sent' | 'failed'
+  http_status: number | null
+  error: string | null
+  requested_by: string | null
+  downloaded_at: string | null
   created_at: string
 }
 
-export interface PrivacyExportResponse {
-  exported_at: string
-  user: UserRead
-  owned_models: Array<{
-    id: string
-    name: string
-    task_type: string
-    visibility: string
-    created_at: string
-  }>
-  api_keys: APIKeyRead[]
-  recent_audit_logs: AuditLogRead[]
+export interface RetrainOverview {
+  configured: boolean
+  auto: boolean
+  cooldown_hours: number
+  jobs: RetrainJob[]
+}
+
+export interface AttentionItem {
+  model_id: string
+  name: string
+  urgency: Urgency
+  health: HealthState | null
+  batch_name: string | null
+  headline: string
+  top_action: string | null
+  retrain_recommended: boolean
 }

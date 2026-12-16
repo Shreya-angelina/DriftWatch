@@ -55,3 +55,14 @@ class RetrainPreview(BaseModel):
     feature_columns: list[str]
     target_column: str | None
     weighting: WeightingInfo
+
+
+class AttentionItem(BaseModel):
+    model_id: uuid.UUID
+    name: str
+    urgency: Urgency
+    health: HealthState | None
+    batch_name: str | None
+    headline: str
+    top_action: str | None
+    retrain_recommended: bool

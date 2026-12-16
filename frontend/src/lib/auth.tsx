@@ -1,102 +1,100 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react'
 
-import { api, setUnauthorizedHandler } from '@/lib/api'
-import type { UserRead } from '@/types/api'
+import { api, ApiError, setCsrfToken, UNAUTHORIZED_EVENT } from '@/lib/api'
+import type { AppUser, Role, SessionInfo } from '@/types/api'
 
-interface AuthContextValue {
-  user: UserRead | null
+const RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2 }
+
+interface AuthValue {
+  user: AppUser | null
+  role: Role
   authRequired: boolean
-  allowSelfRegistration: boolean
-  isLoading: boolean
-  login: (email: string, password: string) => Promise<UserRead>
-  register: (email: string, password: string, fullName?: string, consentGiven?: boolean) => Promise<UserRead>
-  logout: () => Promise<void>
-  refreshStatus: () => Promise<void>
+  /** True when the signed-in role is at least `needed`. The server enforces this too. */
+  can: (needed: Role) => boolean
+  signIn: (email: string, password: string) => Promise<void>
+  signOut: () => Promise<void>
 }
 
-const AuthContext = createContext<AuthContextValue | null>(null)
+const AuthContext = createContext<AuthValue | null>(null)
 
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const queryClient = useQueryClient()
-  const [user, setUser] = useState<UserRead | null>(null)
-  const [authRequired, setAuthRequired] = useState<boolean>(true)
-  const [allowSelfRegistration, setAllowSelfRegistration] = useState<boolean>(true)
-  const [isLoading, setIsLoading] = useState<boolean>(true)
+export function useAuth(): AuthValue {
+  const value = useContext(AuthContext)
+  if (!value) throw new Error('useAuth must be used inside <AuthGate>')
+  return value
+}
 
-  const refreshStatus = useCallback(async () => {
-    try {
-      const status = await api.authStatus()
-      setAuthRequired(status.auth_required)
-      setAllowSelfRegistration(status.allow_self_registration)
-      setUser(status.user)
-    } catch {
-      setUser(null)
-    } finally {
-      setIsLoading(false)
+/** Resolves the session once; renders `fallback` (the login page) when sign-in is required. */
+export function AuthGate({ children, fallback }: { children: ReactNode; fallback: ReactNode }) {
+  const client = useQueryClient()
+  const session = useQuery({
+    queryKey: ['session'],
+    queryFn: api.session,
+    retry: false,
+    staleTime: 60_000,
+  })
+
+  useEffect(() => {
+    setCsrfToken(session.data?.csrf_token ?? null)
+  }, [session.data])
+
+  // Any API call that comes back 401 means the session ended (expired, revoked, signed out).
+  useEffect(() => {
+    const onLost = () => {
+      setCsrfToken(null)
+      client.setQueryData(['session'], null)
+      client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' })
     }
-  }, [])
+    window.addEventListener(UNAUTHORIZED_EVENT, onLost)
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onLost)
+  }, [client])
 
-  useEffect(() => {
-    void refreshStatus()
-  }, [refreshStatus])
-
-  useEffect(() => {
-    setUnauthorizedHandler(() => {
-      setUser(null)
-      queryClient.clear()
-    })
-    return () => setUnauthorizedHandler(null)
-  }, [queryClient])
-
-  const login = useCallback(
+  const signIn = useCallback(
     async (email: string, password: string) => {
-      const loggedIn = await api.login(email, password)
-      setUser(loggedIn)
-      queryClient.clear()
-      return loggedIn
+      const info = await api.login(email, password)
+      setCsrfToken(info.csrf_token)
+      client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' })
+      client.setQueryData<SessionInfo>(['session'], info)
     },
-    [queryClient],
+    [client],
   )
 
-  const register = useCallback(
-    async (email: string, password: string, fullName?: string, consentGiven = true) => {
-      const created = await api.register(email, password, fullName, consentGiven)
-      setUser(created)
-      queryClient.clear()
-      return created
-    },
-    [queryClient],
-  )
-
-  const logout = useCallback(async () => {
+  const signOut = useCallback(async () => {
     try {
       await api.logout()
     } finally {
-      setUser(null)
-      queryClient.clear()
+      setCsrfToken(null)
+      client.clear()
+      client.setQueryData(['session'], null)
     }
-  }, [queryClient])
+  }, [client])
 
-  const value = useMemo<AuthContextValue>(
+  const info = session.data
+  const value = useMemo<AuthValue>(
     () => ({
-      user,
-      authRequired,
-      allowSelfRegistration,
-      isLoading,
-      login,
-      register,
-      logout,
-      refreshStatus,
+      user: info?.user ?? null,
+      role: info?.role ?? 'viewer',
+      authRequired: info?.auth_required ?? true,
+      can: (needed) => RANK[info?.role ?? 'viewer'] >= RANK[needed],
+      signIn,
+      signOut,
     }),
-    [user, authRequired, allowSelfRegistration, isLoading, login, register, logout, refreshStatus],
+    [info, signIn, signOut],
   )
 
+  if (session.isLoading) return null
+  const unauthenticated =
+    !info || (session.error instanceof ApiError && session.error.status === 401)
+  if (unauthenticated) {
+    // A network failure is not a sign-out: say so instead of showing a login form.
+    if (session.error instanceof ApiError && session.error.status === 0) {
+      return (
+        <p role="alert" className="p-10 text-center text-sm text-ink-muted">
+          {session.error.message}
+        </p>
+      )
+    }
+    return <AuthContext.Provider value={value}>{fallback}</AuthContext.Provider>
+  }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-}
-
-export function useAuth(): AuthContextValue {
-  const ctx = useContext(AuthContext)
-  if (!ctx) throw new Error('useAuth must be used inside AuthProvider')
-  return ctx
 }

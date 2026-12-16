@@ -67,6 +67,7 @@ export function useSetAlertStatus() {
   return useMutation({
     mutationFn: ({ id, status }: { id: string; status: AlertStatus }) =>
       api.setAlertStatus(id, status),
+    meta: { success: 'Alert updated.' },
     onSuccess: () => {
       for (const key of ['alerts', 'models', 'overview']) {
         void client.invalidateQueries({ queryKey: [key] })
@@ -79,6 +80,7 @@ export function useCreateModel() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (body: ModelCreate) => api.createModel(body),
+    meta: { success: 'Model registered.' },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['models'] })
       void client.invalidateQueries({ queryKey: ['overview'] })
@@ -90,6 +92,7 @@ export function useDeleteModel() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => api.deleteModel(id),
+    meta: { success: 'Model deleted.' },
     onSuccess: (_, id) => {
       void client.removeQueries({ queryKey: ['models', id] })
       void client.invalidateQueries({ queryKey: ['models'] })
@@ -112,6 +115,7 @@ export function useUploadDataset(modelId: string) {
   return useMutation({
     mutationFn: ({ file, ignoreColumns }: { file: File; ignoreColumns?: string }) =>
       api.uploadDataset(modelId, file, ignoreColumns),
+    meta: { success: 'Dataset uploaded.' },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['datasets', modelId] })
       void client.invalidateQueries({ queryKey: ['models', modelId] })
@@ -125,6 +129,7 @@ export function useDeleteDataset(modelId: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (datasetId: string) => api.deleteDataset(datasetId),
+    meta: { success: 'Dataset deleted.' },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['datasets', modelId] })
       void client.invalidateQueries({ queryKey: ['models', modelId] })
@@ -146,6 +151,7 @@ export function useCreateBaseline(modelId: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (body: BaselineCreate) => api.createBaseline(modelId, body),
+    meta: { success: 'Baseline created.' },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['baselines', modelId] })
       void client.invalidateQueries({ queryKey: ['models', modelId] })
@@ -159,6 +165,7 @@ export function useActivateBaseline(modelId: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (baselineId: string) => api.activateBaseline(baselineId),
+    meta: { success: 'Baseline activated.' },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['baselines', modelId] })
       void client.invalidateQueries({ queryKey: ['models', modelId] })
@@ -171,6 +178,7 @@ export function useDeleteBaseline(modelId: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (baselineId: string) => api.deleteBaseline(baselineId),
+    meta: { success: 'Baseline deleted.' },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['baselines', modelId] })
       void client.invalidateQueries({ queryKey: ['models', modelId] })
@@ -185,6 +193,7 @@ export function useUploadBatch(modelId: string) {
   return useMutation({
     mutationFn: ({ file, name, baselineId }: { file: File; name?: string; baselineId?: string }) =>
       api.uploadBatch(modelId, file, { name, baselineId }),
+    meta: { success: 'Batch uploaded. Analysis is running.' },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['batches', modelId] })
       void client.invalidateQueries({ queryKey: ['history', modelId] })
@@ -200,6 +209,7 @@ export function useReprocessBatch(modelId: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (batchId: string) => api.reprocessBatch(batchId),
+    meta: { success: 'Batch queued for re-analysis.' },
     onSuccess: (_, batchId) => {
       void client.invalidateQueries({ queryKey: ['batches', modelId] })
       void client.invalidateQueries({ queryKey: ['batch', batchId] })
@@ -213,6 +223,7 @@ export function useDeleteBatch(modelId: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (batchId: string) => api.deleteBatch(batchId),
+    meta: { success: 'Batch deleted.' },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['batches', modelId] })
       void client.invalidateQueries({ queryKey: ['history', modelId] })
@@ -240,13 +251,16 @@ export function useAlertRuleActions(modelId: string) {
   return {
     create: useMutation({
       mutationFn: (body: AlertRuleCreate) => api.createAlertRule(modelId, body),
+    meta: { success: 'Alert rule created.' },
       onSuccess: done,
     }),
     update: useMutation({
       mutationFn: ({ id, body }: { id: string; body: AlertRuleUpdate }) => api.updateAlertRule(id, body),
+    meta: { success: 'Alert rule saved.' },
       onSuccess: done,
     }),
     remove: useMutation({ mutationFn: (id: string) => api.deleteAlertRule(id), onSuccess: done }),
+    meta: { success: 'Alert rule deleted.' },
   }
 }
 
@@ -270,6 +284,7 @@ export function useUpdateModel(modelId: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (body: ModelUpdate) => api.updateModel(modelId, body),
+    meta: { success: 'Model updated.' },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['models'] })
       void client.invalidateQueries({ queryKey: ['overview'] })
@@ -288,5 +303,31 @@ export function useRetrainPreview(modelId: string, options: RetrainOptions, enab
     enabled: Boolean(modelId) && enabled,
     retry: false,
     placeholderData: (previous) => previous,
+  })
+}
+
+export function useAttention() {
+  return useQuery({
+    queryKey: ['attention'],
+    queryFn: api.attention,
+    refetchInterval: 30_000,
+  })
+}
+
+export function useRetrainJobs(modelId: string) {
+  return useQuery({
+    queryKey: ['retrain-jobs', modelId],
+    queryFn: () => api.retrainJobs(modelId),
+    enabled: Boolean(modelId),
+    refetchInterval: 15_000,
+  })
+}
+
+export function useRequestRetrain(modelId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (options: RetrainOptions) => api.requestRetrain(modelId, options),
+    meta: { success: 'Retrain request sent to your pipeline.' },
+    onSettled: () => client.invalidateQueries({ queryKey: ['retrain-jobs', modelId] }),
   })
 }

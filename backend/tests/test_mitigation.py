@@ -59,3 +59,14 @@ def test_retrain_set_needs_batches(client, demo_frames):
     model, _, _ = onboard(client, demo_frames)
     res = client.get(f"{API}/models/{model['id']}/retrain-preview")
     assert res.status_code == 409
+
+
+def test_attention_ranks_models_by_urgency(client, demo_frames):
+    calm, _, _ = onboard(client, demo_frames, name="Calm")
+    risky, _, _ = onboard(client, demo_frames, name="Risky")
+    upload_batch(client, calm["id"], demo_frames["day1_stable"], "stable")
+    upload_batch(client, risky["id"], demo_frames["day3_severe_drift"], "severe")
+    items = client.get(f"{API}/overview/attention").json()
+    assert [i["name"] for i in items] == ["Risky", "Calm"]
+    assert items[0]["urgency"] in {"now", "schedule"} and items[0]["top_action"]
+    assert items[1]["urgency"] == "none" and items[1]["top_action"] is None

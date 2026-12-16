@@ -1,21 +1,19 @@
 from __future__ import annotations
 
-import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, ForeignKey, String, Text, text
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy import Boolean, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
-from app.models.enums import ModelVisibility, TaskType, enum_type
+from app.models.enums import TaskType, enum_type
 
 if TYPE_CHECKING:
     from app.models.alert import Alert, AlertRule
     from app.models.baseline import Baseline
     from app.models.batch import MonitoringBatch
     from app.models.dataset import ReferenceDataset
-    from app.models.security import ModelAccess
 
 
 class MLModel(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -36,18 +34,6 @@ class MLModel(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     tags: Mapped[list[Any]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
-    owner_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), index=True
-    )
-    visibility: Mapped[ModelVisibility] = mapped_column(
-        enum_type(ModelVisibility),
-        default=ModelVisibility.PRIVATE,
-        server_default=text("'private'"),
-    )
-
-    access_grants: Mapped[list[ModelAccess]] = relationship(
-        back_populates="model", cascade="all, delete-orphan", passive_deletes=True
-    )
 
     datasets: Mapped[list[ReferenceDataset]] = relationship(
         back_populates="model", cascade="all, delete-orphan", passive_deletes=True

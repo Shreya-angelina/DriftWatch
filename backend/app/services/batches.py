@@ -23,6 +23,7 @@ from app.models import (
 from app.models.enums import BatchStatus, DriftScope, FeatureKind
 from app.services import alerts as alert_service
 from app.services import notifications, storage
+from app.services import retrain as retrain_service
 from app.services.baselines import get_active_baseline, get_baseline
 from app.services.drift.config import DriftConfig
 from app.services.drift.metrics import worst
@@ -275,6 +276,7 @@ def _analyse(db: Session, batch: MonitoringBatch) -> None:
     batch.completed_at = datetime.now(UTC)
     db.commit()
     notifications.notify_alerts(batch, fired)
+    retrain_service.maybe_auto_trigger(db, batch)
 
     if settings.evidently_reports:
         _attach_report(db, batch, frame, rows)

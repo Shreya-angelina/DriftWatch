@@ -4,7 +4,7 @@ import { formatPct } from '@/lib/format'
 import { VIZ } from '@/lib/severity'
 import type { DistributionBin } from '@/types/api'
 
-import { axisLine, axisTick, TooltipRow, TooltipShell } from './shared'
+import { axisLine, axisTick, TooltipRow, TooltipShell, useChartMotion } from './shared'
 
 function Tip({ active, payload }: { active?: boolean; payload?: { payload: DistributionBin }[] }) {
   const bin = payload?.[0]?.payload
@@ -19,6 +19,7 @@ function Tip({ active, payload }: { active?: boolean; payload?: { payload: Distr
 
 /** Reference (neutral context) beside current (accent), one bar pair per bin or category. */
 export function DistributionChart({ bins }: { bins: DistributionBin[] }) {
+  const animate = useChartMotion()
   const crowded = bins.length > 6
   return (
     <div className="h-[240px]" role="img" aria-label="Reference versus current distribution">
@@ -42,7 +43,7 @@ export function DistributionChart({ bins }: { bins: DistributionBin[] }) {
             fill={VIZ.reference}
             maxBarSize={14}
             radius={[4, 4, 0, 0]}
-            isAnimationActive
+            isAnimationActive={animate}
             animationDuration={550}
             animationEasing="ease-out"
           />
@@ -51,7 +52,7 @@ export function DistributionChart({ bins }: { bins: DistributionBin[] }) {
             fill={VIZ.current}
             maxBarSize={14}
             radius={[4, 4, 0, 0]}
-            isAnimationActive
+            isAnimationActive={animate}
             animationDuration={550}
             animationEasing="ease-out"
           />

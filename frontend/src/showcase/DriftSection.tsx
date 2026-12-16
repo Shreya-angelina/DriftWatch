@@ -77,10 +77,10 @@ export function DriftSection({ focus }: { focus: Focus }) {
       ) : (
         <div className="space-y-4">
           <Float speed={0.35}>
-            <KpiStrip model={model} batch={batch.data} loading={batch.isPending} />
+            <KpiStrip model={model} batch={batch.data} loading={batch.isPending} compact />
           </Float>
           <Float speed={0.8}>
-            {batch.data ? <FeatureDrift batch={batch.data} /> : <Skeleton className="h-[360px] rounded-2xl" />}
+            {batch.data ? <FeatureDrift batch={batch.data} expandOnClick /> : <Skeleton className="h-[360px] rounded-2xl" />}
           </Float>
         </div>
       )}

@@ -2,13 +2,9 @@ import { Inbox, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { DriftTimeline } from '@/components/charts/DriftTimeline'
-import { PERFORMANCE_KEYS, PerformanceTrend } from '@/components/charts/PerformanceTrend'
+import { TrendCard } from '@/components/charts/TrendCard'
 import { Button } from '@/components/ui/Button'
-import { ChartCard } from '@/components/ui/ChartCard'
 import { useBaselines, useBatches, useHistory } from '@/hooks/useMonitoring'
-import { formatNum } from '@/lib/format'
-import { VIZ } from '@/lib/severity'
 import { BatchList } from '@/pages/model/BatchList'
 import { UploadBatchDialog } from '@/pages/model/UploadBatchDialog'
 
@@ -26,7 +22,6 @@ export function HistorySection({ focus }: { focus: Focus }) {
   const [uploading, setUploading] = useState(false)
   const [picked, setPicked] = useState<string>()
   const points = history.data ?? []
-  const keys = model ? PERFORMANCE_KEYS[model.task_type] : PERFORMANCE_KEYS.classification
   const selectedId = picked ?? points.at(-1)?.batch_id
 
   return (
@@ -63,46 +58,19 @@ export function HistorySection({ focus }: { focus: Focus }) {
           )}
         </div>
       ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="space-y-4">
           <Float speed={0.4}>
-            <ChartCard
-              title="Drift over time"
-              description="Mean and maximum PSI per batch."
-              legend={[
-                { label: 'Mean PSI', color: VIZ.current },
-                { label: 'Max PSI', color: VIZ.accent },
-              ]}
-              table={{
-                columns: ['Batch', 'Mean PSI', 'Max PSI', 'Health'],
-                rows: points.map((p) => [p.name, formatNum(p.drift_score), formatNum(p.max_psi), p.health ?? '—']),
-              }}
-            >
-              <DrawOnView>
-                <DriftTimeline points={points} selectedId={selectedId} warning={0.1} critical={0.25} onSelect={setPicked} />
-              </DrawOnView>
-            </ChartCard>
+            <TrendCard
+              points={points}
+              task={model.task_type}
+              selectedId={selectedId}
+              onSelect={setPicked}
+              hasTarget={Boolean(model.target_column)}
+              wrap={(chart) => <DrawOnView>{chart}</DrawOnView>}
+            />
           </Float>
-          <Float speed={0.9}>
-            <ChartCard
-              title="Performance"
-              description="From ground-truth labels."
-              legend={keys.map((k) => ({ label: k.label, color: k.color }))}
-              table={{
-                columns: ['Batch', ...keys.map((k) => k.label)],
-                rows: points.map((p) => [p.name, ...keys.map((k) => formatNum(p.metrics[k.key]))]),
-              }}
-            >
-              <DrawOnView>
-                {points.some((p) => keys.some((k) => p.metrics[k.key] != null)) ? (
-                  <PerformanceTrend points={points} task={model.task_type} />
-                ) : (
-                  <p className="px-4 py-16 text-center text-xs text-ink-muted">No ground-truth labels in these batches.</p>
-                )}
-              </DrawOnView>
-            </ChartCard>
-          </Float>
-          <Float speed={0.6} className="lg:col-span-2">
-            <BatchList batches={batches.data ?? []} selectedId={selectedId} onSelect={setPicked} />
+          <Float speed={0.6}>
+            <BatchList batches={batches.data ?? []} selectedId={selectedId} onSelect={setPicked} limit={5} />
           </Float>
         </div>
       )}

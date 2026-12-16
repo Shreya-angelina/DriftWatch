@@ -61,6 +61,7 @@ def scan_inbox(db: Session, *, analyse: bool = True) -> list[IngestResult]:
             f
             for f in folder.iterdir()
             if f.is_file()
+            and not f.is_symlink()
             and f.suffix.lower() in ALLOWED_SUFFIXES
             and time.time() - f.stat().st_mtime >= settings.inbox_settle_seconds
         )

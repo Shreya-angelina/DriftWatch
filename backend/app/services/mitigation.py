@@ -7,6 +7,7 @@ and, optionally, re-weights the reference rows by how much they resemble product
 """
 
 import io
+import threading
 import uuid
 from collections import defaultdict
 
@@ -22,7 +23,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, ValidationFailed
+from app.core.errors import ConflictError, TooManyRequests, ValidationFailed
 from app.models import DriftResult, MLModel, MonitoringBatch
 from app.models.enums import BatchStatus, DriftScope, FeatureKind, HealthState, TaskType
 from app.schemas.mitigation import (
@@ -399,7 +400,21 @@ def _domain_weights(
     )
 
 
+_BUILD_SLOTS = threading.BoundedSemaphore(2)  # each build loads whole files into memory
+
+
 def build_retrain_frame(
+    db: Session, model: MLModel, batch_count: int, recent_weight: float, importance: bool
+) -> tuple[pd.DataFrame, RetrainPreview]:
+    if not _BUILD_SLOTS.acquire(blocking=False):
+        raise TooManyRequests("Other retraining sets are being built. Try again shortly.")
+    try:
+        return _build_retrain_frame(db, model, batch_count, recent_weight, importance)
+    finally:
+        _BUILD_SLOTS.release()
+
+
+def _build_retrain_frame(
     db: Session,
     model: MLModel,
     batch_count: int,
@@ -478,7 +493,15 @@ def build_retrain_frame(
     return out, preview
 
 
+def _defuse(value: object) -> object:
+    """Stop a hostile batch name from running as a formula when the CSV opens in Excel."""
+    if isinstance(value, str) and value[:1] in {"=", "+", "-", "@", "\t", "\r"}:
+        return "'" + value
+    return value
+
+
 def to_csv(frame: pd.DataFrame) -> bytes:
+    frame = frame.assign(source=frame["source"].map(_defuse))
     buffer = io.StringIO()
     frame.to_csv(buffer, index=False)
     return buffer.getvalue().encode()

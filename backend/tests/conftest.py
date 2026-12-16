@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app import models  # noqa: F401
 from app.core.config import settings
+from app.core.middleware import reset_rate_limits
 from app.db import session as db_session
 from app.db.base import Base
 from app.db.session import get_db
@@ -55,11 +56,12 @@ def client(pg_engine, tmp_path, monkeypatch):
         finally:
             db.close()
 
+    reset_rate_limits()
     app.dependency_overrides[get_db] = override_get_db
     monkeypatch.setattr(db_session, "SessionLocal", factory)  # used by background processing
     monkeypatch.setattr(settings, "storage_dir", tmp_path)
+    monkeypatch.setattr(settings, "auth_enabled", False)  # auth has its own test module
     monkeypatch.setattr(settings, "evidently_reports", False)  # covered by one dedicated test
-    monkeypatch.setattr(settings, "auth_required", False)  # legacy functional tests; security tests enable auth_required=True
     # No `with`: lifespan (and its real-database init) must not run in tests.
     yield TestClient(app)
     app.dependency_overrides.clear()

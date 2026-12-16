@@ -3,7 +3,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.models.enums import BatchStatus, HealthState, ModelVisibility, TaskType
+from app.models.enums import BatchStatus, HealthState, TaskType
 from app.schemas.common import ORMModel
 
 
@@ -24,7 +24,6 @@ class ModelCreate(BaseModel):
     target_column: str | None = Field(default=None, max_length=120)
     timestamp_column: str | None = Field(default=None, max_length=120)
     tags: list[str] = Field(default_factory=list, max_length=20)
-    visibility: ModelVisibility = ModelVisibility.PRIVATE
     create_default_alert_rules: bool = True
 
     @field_validator(
@@ -69,7 +68,6 @@ class ModelUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     model_version: str | None = Field(default=None, max_length=64)
     is_active: bool | None = None
-    visibility: ModelVisibility | None = None
     tags: list[str] | None = Field(default=None, max_length=20)
 
 
@@ -84,8 +82,6 @@ class ModelRead(ORMModel):
     target_column: str | None
     timestamp_column: str | None
     is_active: bool
-    visibility: ModelVisibility
-    owner_id: uuid.UUID | None = None
     tags: list[str]
     created_at: datetime
     updated_at: datetime

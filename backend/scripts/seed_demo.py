@@ -1,12 +1,16 @@
 """Seed a running DriftWatch API with a demo model, baseline and three production batches.
 
     python -m scripts.seed_demo                      # API at http://localhost:8000
+    python -m scripts.seed_demo --email admin@driftwatch.local        # prompts for the password
+    API_KEY=... python -m scripts.seed_demo                           # or an API key (editor role)
     python -m scripts.seed_demo --api http://localhost:8000 --name "Churn demo 2"
 
 Uses only the public HTTP API, so it doubles as an end-to-end smoke test.
 """
 
 import argparse
+import getpass
+import os
 import sys
 import tempfile
 import time
@@ -83,6 +87,19 @@ def _existing_names(client, api) -> set[str]:
     return {m["name"] for m in _check(client.get(f"{api}/models"))}
 
 
+def _authenticate(client: httpx.Client, api: str, args) -> None:
+    """The API requires sign-in by default: use --email (prompted password) or an API key."""
+    if args.email:
+        res = client.post(
+            f"{api}/auth/login",
+            json={"email": args.email, "password": getpass.getpass("Password: ")},
+        )
+        info = _check(res)
+        client.headers["X-CSRF-Token"] = info["csrf_token"]
+    elif args.api_key:
+        client.headers["X-API-Key"] = args.api_key
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
@@ -96,10 +113,17 @@ def main() -> None:
         help="also seed 5 extra models (existing names are skipped)",
     )
     parser.add_argument("--suite-only", action="store_true", help="seed only the five extra models")
+    parser.add_argument("--email", help="sign in as this editor/admin (password is prompted)")
+    parser.add_argument(
+        "--api-key",
+        default=os.environ.get("API_KEY"),
+        help="X-API-Key (editor role); defaults to $API_KEY",
+    )
     args = parser.parse_args()
 
     api = args.api.rstrip("/") + "/api/v1"
     with tempfile.TemporaryDirectory() as tmp, httpx.Client(timeout=180) as client:
+        _authenticate(client, api, args)
         existing = _existing_names(client, api) if (args.suite or args.suite_only) else set()
 
         if not args.suite_only:

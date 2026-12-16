@@ -1,3 +1,4 @@
+import { useReducedMotion } from 'framer-motion'
 import type { ReactNode } from 'react'
 
 import { VIZ } from '@/lib/severity'
@@ -29,3 +30,30 @@ export function TooltipRow({ color, label, value, shape = 'line' }: { color: str
     </div>
   )
 }
+
+/** Line-drawing animation is skipped for people who ask their OS for reduced motion. */
+export const useChartMotion = () => !useReducedMotion()
+
+const trim = (v: number) => String(Number(v.toFixed(2)))
+
+/**
+ * Round, readable Y ticks: 0, the warn/critical thresholds, then even steps up to a rounded max.
+ * Ticks closer than ~9% of the axis to a neighbour are dropped so labels never touch (the dashed
+ * threshold lines keep their own labels).
+ */
+export function niceTicks(dataMax: number, warning: number, critical: number) {
+  const want = Math.max(critical * 1.3, dataMax)
+  const step = want <= 0.5 ? 0.1 : want <= 1 ? 0.25 : want <= 2 ? 0.5 : want <= 5 ? 1 : want <= 10 ? 2 : 5
+  const top = Math.ceil(want / step) * step
+  const raw = [0, warning, critical]
+  for (let t = step; t < top; t += step) raw.push(Number(t.toFixed(4)))
+  raw.push(top)
+  const sorted = [...new Set(raw.map((v) => Number(v.toFixed(4))))].sort((a, b) => a - b)
+  const kept: number[] = []
+  for (const t of sorted) {
+    if (kept.length === 0 || t - kept[kept.length - 1] >= top * 0.09) kept.push(t)
+  }
+  return { top, ticks: kept, format: trim }
+}
+
+export const shortLabel = (name: string, max = 12) => (name.length > max ? `${name.slice(0, max - 1)}…` : name)

@@ -19,6 +19,10 @@ EXPECTED_TABLES = {
     "performance_metrics",
     "alert_rules",
     "alerts",
+    "users",
+    "user_sessions",
+    "audit_events",
+    "retrain_jobs",
 }
 
 

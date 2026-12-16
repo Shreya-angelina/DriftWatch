@@ -1,4 +1,5 @@
-import { FileText } from 'lucide-react'
+import { ChevronDown, FileText } from 'lucide-react'
+import { useState } from 'react'
 
 import { Card, CardHeader } from '@/components/ui/Card'
 import { SeverityBadge } from '@/components/ui/SeverityBadge'
@@ -11,14 +12,19 @@ interface Props {
   batches: BatchRead[]
   selectedId?: string
   onSelect: (id: string) => void
+  /** Show only the newest N until the user expands the list. */
+  limit?: number
 }
 
-export function BatchList({ batches, selectedId, onSelect }: Props) {
+export function BatchList({ batches, selectedId, onSelect, limit }: Props) {
+  const [expanded, setExpanded] = useState(false)
+  const collapsed = limit != null && !expanded && batches.length > limit
+  const shown = collapsed ? batches.slice(0, limit) : batches
   return (
     <Card>
       <CardHeader title="Batches" description="Select one to inspect its drift." />
       <ul className="mt-3 max-h-[520px] divide-y divide-hairline overflow-auto border-t border-hairline">
-        {batches.map((batch) => {
+        {shown.map((batch) => {
           const selected = batch.id === selectedId
           return (
             <li key={batch.id} className={cn(selected && 'bg-pastel-periwinkle/35')}>
@@ -59,6 +65,16 @@ export function BatchList({ batches, selectedId, onSelect }: Props) {
           )
         })}
       </ul>
+      {limit != null && batches.length > limit && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex w-full items-center justify-center gap-1.5 border-t border-hairline py-2.5 text-xs text-ink-muted hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-cyan"
+        >
+          {expanded ? 'Show latest only' : `Show all ${batches.length} batches`}
+          <ChevronDown className={cn('h-3 w-3 transition-transform', expanded && 'rotate-180')} aria-hidden />
+        </button>
+      )}
     </Card>
   )
 }

@@ -4,7 +4,14 @@ import type {
   AlertRuleRead,
   AlertRuleUpdate,
   BatchComparison,
+  AppUser,
+  AttentionItem,
+  AuditEvent,
   MitigationPlan,
+  RetrainJob,
+  RetrainOverview,
+  Role,
+  SessionInfo,
   RetrainOptions,
   RetrainPreview,
   ColumnHistoryPoint,
@@ -18,35 +25,21 @@ import type {
   DatasetRead,
   HealthResponse,
   HistoryPoint,
-  ModelAccessRead,
   ModelCreate,
-  ModelPermission,
   ModelSummary,
   OverviewSummary,
-  APIKeyCreated,
-  APIKeyRead,
-  AuditLogRead,
-  AuthStatusResponse,
-  PrivacyExportResponse,
-  UserRead,
-  UserRole,
 } from '@/types/api'
 
 const BASE_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/$/, '')
 const API_PREFIX = '/api/v1'
-const API_KEY = (import.meta.env.VITE_API_KEY as string | undefined) || undefined
-const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
-let unauthorizedHandler: (() => void) | null = null
-export function setUnauthorizedHandler(handler: (() => void) | null) {
-  unauthorizedHandler = handler
+// The session lives in an HttpOnly cookie the page cannot read. Only the CSRF token (which is
+// useless without that cookie) is kept in memory and sent on writes.
+let csrfToken: string | null = null
+export const setCsrfToken = (token: string | null) => {
+  csrfToken = token
 }
-
-export function getCsrfToken(): string | undefined {
-  if (typeof document === 'undefined') return undefined
-  const match = document.cookie.match(/(?:^|;\s*)dw_csrf_token=([^;]+)/)
-  return match ? decodeURIComponent(match[1]) : undefined
-}
+export const UNAUTHORIZED_EVENT = 'dw:unauthorized'
 
 export class ApiError extends Error {
   readonly status: number
@@ -66,31 +59,19 @@ interface ErrorEnvelope {
   error?: { code?: string; message?: string; details?: unknown }
 }
 
-/** Single fetch wrapper: JSON in/out, FormData passthrough, CSRF + cookie auth, errors normalised to ApiError. */
-export async function request<T>(
-  path: string,
-  init: RequestInit = {},
-  allowRefresh = true,
-): Promise<T> {
-  const method = (init.method ?? 'GET').toUpperCase()
+/** Single fetch wrapper: JSON in/out, FormData passthrough, errors normalised to ApiError. */
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
-  if (API_KEY) headers.set('X-API-Key', API_KEY)
-  if (MUTATING_METHODS.has(method)) {
-    const csrf = getCsrfToken()
-    if (csrf && !headers.has('X-CSRF-Token')) headers.set('X-CSRF-Token', csrf)
-  }
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (csrfToken && method !== 'GET' && method !== 'HEAD') headers.set('X-CSRF-Token', csrfToken)
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
   let response: Response
   try {
-    response = await fetch(`${BASE_URL}${API_PREFIX}${path}`, {
-      ...init,
-      credentials: init.credentials ?? 'include',
-      headers,
-    })
+    response = await fetch(`${BASE_URL}${API_PREFIX}${path}`, { ...init, headers, credentials: 'include' })
   } catch {
     throw new ApiError(
       0,
@@ -99,25 +80,9 @@ export async function request<T>(
     )
   }
 
-  if (response.status === 401 && allowRefresh && !path.startsWith('/auth/')) {
-    const csrf = getCsrfToken()
-    const refreshHeaders = new Headers({ Accept: 'application/json' })
-    if (csrf) refreshHeaders.set('X-CSRF-Token', csrf)
-    try {
-      const refreshed = await fetch(`${BASE_URL}${API_PREFIX}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: refreshHeaders,
-      })
-      if (refreshed.ok) {
-        return request<T>(path, init, false)
-      }
-    } catch {
-      /* ignore network failure on refresh */
-    }
-    unauthorizedHandler?.()
+  if (response.status === 401 && !path.startsWith('/auth/login')) {
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)) // session ended: the gate shows sign-in
   }
-
   if (!response.ok) {
     let envelope: ErrorEnvelope = {}
     try {
@@ -198,8 +163,7 @@ export const api = {
     request<void>(`/batches/${batchId}`, { method: 'DELETE' }),
   batch: (id: string) => request<BatchDetail>(`/batches/${id}`),
   history: (modelId: string) => request<HistoryPoint[]>(`/models/${modelId}/history`),
-  reportUrl: (batchId: string) =>
-    `${BASE_URL}${API_PREFIX}/batches/${batchId}/report${API_KEY ? `?api_key=${encodeURIComponent(API_KEY)}` : ''}`,
+  reportUrl: (batchId: string) => `${BASE_URL}${API_PREFIX}/batches/${batchId}/report`,
 
   updateModel: (id: string, body: ModelUpdate) =>
     request<ModelSummary>(`/models/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
@@ -216,11 +180,32 @@ export const api = {
   compareBatches: (modelId: string, a: string, b: string) =>
     request<BatchComparison>(`/models/${modelId}/compare${query({ batch_a: a, batch_b: b })}`),
 
+  attention: () => request<AttentionItem[]>('/overview/attention'),
   mitigation: (modelId: string) => request<MitigationPlan>(`/models/${modelId}/mitigation`),
   retrainPreview: (modelId: string, o: RetrainOptions) =>
     request<RetrainPreview>(`/models/${modelId}/retrain-preview${retrainQuery(o)}`),
   retrainDatasetUrl: (modelId: string, o: RetrainOptions) =>
-    `${BASE_URL}${API_PREFIX}/models/${modelId}/retrain-dataset${retrainQuery(o)}${API_KEY ? `&api_key=${encodeURIComponent(API_KEY)}` : ''}`,
+    `${BASE_URL}${API_PREFIX}/models/${modelId}/retrain-dataset${retrainQuery(o)}`,
+  retrainJobs: (modelId: string) => request<RetrainOverview>(`/models/${modelId}/retrain-jobs`),
+  requestRetrain: (modelId: string, o: RetrainOptions) =>
+    request<RetrainJob>(`/models/${modelId}/retrain`, {
+      method: 'POST',
+      body: JSON.stringify({ batches: o.batches, recent_weight: o.recentWeight, importance: o.importance }),
+    }),
+
+  session: () => request<SessionInfo>('/auth/me'),
+  login: (email: string, password: string) =>
+    request<SessionInfo>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<void>('/auth/change-password', { method: 'POST', body: JSON.stringify({ current_password, new_password }) }),
+  users: () => request<AppUser[]>('/admin/users'),
+  createUser: (body: { email: string; password: string; role: Role }) =>
+    request<AppUser>('/admin/users', { method: 'POST', body: JSON.stringify(body) }),
+  updateUser: (id: string, body: { role?: Role; is_active?: boolean; password?: string }) =>
+    request<AppUser>(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteUser: (id: string) => request<void>(`/admin/users/${id}`, { method: 'DELETE' }),
+  audit: (limit = 100) => request<AuditEvent[]>(`/admin/audit${query({ limit })}`),
 
   alerts: (filters: { modelId?: string; status?: AlertStatus; severity?: AlertSeverity } = {}) =>
     request<AlertRead[]>(
@@ -228,48 +213,4 @@ export const api = {
     ),
   setAlertStatus: (id: string, status: AlertStatus) =>
     request<AlertRead>(`/alerts/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
-
-  // Auth, API keys, privacy, and admin
-  authStatus: () => request<AuthStatusResponse>('/auth/status'),
-  login: (email: string, password: string) =>
-    request<UserRead>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
-  register: (email: string, password: string, fullName?: string, consentGiven = true) =>
-    request<UserRead>('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email, password, full_name: fullName || null, consent_given: consentGiven }),
-    }),
-  logout: () => request<void>('/auth/logout', { method: 'POST' }),
-  logoutAll: () => request<void>('/auth/logout-all', { method: 'POST' }),
-  changePassword: (currentPassword: string, newPassword: string) =>
-    request<void>('/auth/change-password', {
-      method: 'POST',
-      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
-    }),
-
-  apiKeys: () => request<APIKeyRead[]>('/auth/api-keys'),
-  createApiKey: (name: string, scopes: string[], expiresInDays?: number) =>
-    request<APIKeyCreated>('/auth/api-keys', {
-      method: 'POST',
-      body: JSON.stringify({ name, scopes, expires_in_days: expiresInDays ?? 90 }),
-    }),
-  revokeApiKey: (id: string) => request<void>(`/auth/api-keys/${id}`, { method: 'DELETE' }),
-
-  privacyExport: () => request<PrivacyExportResponse>('/privacy/me/export'),
-  updatePrivacyPreferences: (body: { consent_given?: boolean; data_retention_days?: number }) =>
-    request<UserRead>('/privacy/me/preferences', { method: 'PATCH', body: JSON.stringify(body) }),
-  eraseAccount: () => request<void>('/privacy/me', { method: 'DELETE' }),
-
-  auditLogs: (limit = 50) => request<AuditLogRead[]>(`/audit-logs${query({ limit })}`),
-  adminUsers: () => request<UserRead[]>('/admin/users'),
-  updateAdminUser: (id: string, body: { role?: UserRole; is_active?: boolean }) =>
-    request<UserRead>(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-
-  modelAccess: (modelId: string) => request<ModelAccessRead[]>(`/models/${modelId}/access`),
-  grantModelAccess: (modelId: string, email: string, permission: ModelPermission) =>
-    request<ModelAccessRead>(`/models/${modelId}/access`, {
-      method: 'POST',
-      body: JSON.stringify({ email, permission }),
-    }),
-  revokeModelAccess: (modelId: string, userId: string) =>
-    request<void>(`/models/${modelId}/access/${userId}`, { method: 'DELETE' }),
 }

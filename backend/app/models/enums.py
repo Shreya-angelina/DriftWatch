@@ -77,26 +77,3 @@ class AlertOperator(enum.StrEnum):
     GTE = "gte"
     LT = "lt"
     LTE = "lte"
-
-
-class UserRole(enum.StrEnum):
-    ADMIN = "admin"
-    EDITOR = "editor"
-    VIEWER = "viewer"
-
-
-class ModelVisibility(enum.StrEnum):
-    PRIVATE = "private"
-    TEAM = "team"
-    PUBLIC = "public"
-
-
-class ModelPermission(enum.StrEnum):
-    VIEWER = "viewer"
-    EDITOR = "editor"
-
-
-class AuditStatus(enum.StrEnum):
-    SUCCESS = "success"
-    DENIED = "denied"
-    FAILURE = "failure"

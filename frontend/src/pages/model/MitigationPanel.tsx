@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Download, Eye, Scale, ShieldCheck, Sparkles } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Download, Eye, Rocket, Scale, ShieldCheck, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/Button'
@@ -6,7 +6,8 @@ import { Card, CardBody, CardHeader } from '@/components/ui/Card'
 import { Chip } from '@/components/ui/Chip'
 import { ErrorState } from '@/components/ui/ErrorState'
 import { Skeleton } from '@/components/ui/Skeleton'
-import { useMitigation, useRetrainPreview } from '@/hooks/useMonitoring'
+import { useMitigation, useRequestRetrain, useRetrainJobs, useRetrainPreview } from '@/hooks/useMonitoring'
+import { useAuth } from '@/lib/auth'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { formatNum } from '@/lib/format'
@@ -28,9 +29,75 @@ const CATEGORY: Record<MitigationCategory, string> = {
   investigate: 'Investigate',
 }
 
+function RetrainPipeline({ modelId, options, ready }: { modelId: string; options: RetrainOptions; ready: boolean }) {
+  const { can } = useAuth()
+  const jobs = useRetrainJobs(modelId)
+  const request = useRequestRetrain(modelId)
+  const o = jobs.data
+  const blocked = !o?.configured
+    ? 'Not configured. Set RETRAIN_WEBHOOK_URL on the backend to connect your training pipeline.'
+    : !can('editor')
+      ? 'Editors and admins can trigger retrains.'
+      : !ready
+        ? 'Analyse a batch first.'
+        : null
+
+  return (
+    <Card className="self-start">
+      <CardHeader
+        title="Retrain pipeline"
+        description={
+          o?.auto
+            ? `Automatic: fires when a batch reaches “Act now” (at most once per ${o.cooldown_hours} h).`
+            : 'Send a signed request to your training pipeline with a one-time dataset link.'
+        }
+        action={<Rocket className="h-4 w-4 text-ink-muted" aria-hidden />}
+      />
+      <CardBody className="space-y-3">
+        <Button
+          variant="primary"
+          className="w-full"
+          disabled={Boolean(blocked) || request.isPending}
+          title={blocked ?? undefined}
+          onClick={() => {
+            if (window.confirm('Ask the training pipeline to retrain this model now?')) request.mutate(options)
+          }}
+        >
+          {request.isPending ? 'Sending…' : 'Trigger retrain'}
+        </Button>
+        {blocked && <p className="text-2xs text-ink-muted">{blocked}</p>}
+        {request.isError && (
+          <p role="alert" className="text-xs text-signal-crimson">
+            {(request.error as Error).message}
+          </p>
+        )}
+        {o && o.jobs.length > 0 && (
+          <ul className="space-y-1.5 border-t border-hairline pt-3">
+            {o.jobs.slice(0, 5).map((j) => (
+              <li key={j.id} className="flex items-center justify-between gap-2 text-2xs">
+                <span className="text-ink-muted">
+                  {new Date(j.created_at).toLocaleString()} · {j.trigger}
+                  {j.requested_by && j.trigger === 'manual' ? ` · ${j.requested_by}` : ''}
+                </span>
+                <span
+                  title={j.error ?? (j.downloaded_at ? 'Dataset fetched by the pipeline' : 'Waiting for the pipeline to fetch the dataset')}
+                  className={j.status === 'sent' ? 'text-signal-emerald' : 'text-signal-crimson'}
+                >
+                  {j.status === 'sent' ? (j.downloaded_at ? 'fetched' : 'sent') : 'failed'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardBody>
+    </Card>
+  )
+}
+
 export function MitigationPanel({ modelId }: { modelId: string }) {
   const plan = useMitigation(modelId)
   const [options, setOptions] = useState<RetrainOptions>({ batches: 3, recentWeight: 2, importance: true })
+  const [showAll, setShowAll] = useState(false)
   const preview = useRetrainPreview(modelId, options, Boolean(plan.data?.batch_id))
 
   if (plan.isLoading) return <Skeleton className="h-64 w-full" />
@@ -73,7 +140,7 @@ export function MitigationPanel({ modelId }: { modelId: string }) {
                 Nothing to do. Keep uploading batches and this page will update.
               </p>
             )}
-            {p.actions.map((a, i) => (
+            {(showAll ? p.actions : p.actions.slice(0, 3)).map((a, i) => (
               <article key={a.id} className="rounded-xl border border-hairline bg-white/60 p-4">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-2xs text-ink-faint">{String(i + 1).padStart(2, '0')}</span>
@@ -90,10 +157,20 @@ export function MitigationPanel({ modelId }: { modelId: string }) {
                 )}
               </article>
             ))}
+            {p.actions.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setShowAll((v) => !v)}
+                className="w-full rounded-xl border border-dashed border-hairline py-2 text-xs text-ink-muted hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-signal-cyan"
+              >
+                {showAll ? 'Show top 3 only' : `Show all ${p.actions.length} actions`}
+              </button>
+            )}
           </CardBody>
         </Card>
       </div>
 
+      <div className="space-y-5 self-start">
       <Card className="self-start">
         <CardHeader
           title="Retraining set builder"
@@ -192,6 +269,8 @@ export function MitigationPanel({ modelId }: { modelId: string }) {
           )}
         </CardBody>
       </Card>
+      <RetrainPipeline modelId={modelId} options={options} ready={Boolean(p.batch_id)} />
+      </div>
     </div>
   )
 }

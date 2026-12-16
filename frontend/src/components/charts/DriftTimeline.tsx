@@ -14,7 +14,7 @@ import { formatNum } from '@/lib/format'
 import { VIZ } from '@/lib/severity'
 import type { HistoryPoint } from '@/types/api'
 
-import { axisLine, axisTick, cursorStyle, TooltipRow, TooltipShell } from './shared'
+import { axisLine, axisTick, cursorStyle, niceTicks, shortLabel, TooltipRow, TooltipShell, useChartMotion } from './shared'
 
 interface Props {
   points: HistoryPoint[]
@@ -51,6 +51,9 @@ function Tip({ active, payload }: { active?: boolean; payload?: { payload: Histo
 }
 
 export function DriftTimeline({ points, selectedId, warning, critical, onSelect }: Props) {
+  const animate = useChartMotion()
+  const dataMax = points.reduce((m, p) => Math.max(m, p.max_psi ?? 0, p.drift_score ?? 0), 0)
+  const { top, ticks, format } = niceTicks(dataMax, warning, critical)
   // Dots carry a 2px surface ring; the selected batch gets a larger, brighter one.
   const dot = (color: string) =>
     function Dot({ cx, cy, payload }: DotProps) {
@@ -70,7 +73,7 @@ export function DriftTimeline({ points, selectedId, warning, critical, onSelect 
     }
 
   return (
-    <div className="h-[260px]" role="img" aria-label="Mean and maximum PSI per batch over time">
+    <div className="h-[260px]" role="img" aria-label="Highest feature PSI per batch over time">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart
           data={points}
@@ -81,14 +84,25 @@ export function DriftTimeline({ points, selectedId, warning, critical, onSelect 
           }}
         >
           <CartesianGrid stroke={VIZ.grid} vertical={false} />
-          <XAxis dataKey="name" tick={axisTick} tickLine={false} axisLine={axisLine} interval="preserveStartEnd" />
+          <XAxis
+            dataKey="name"
+            tick={axisTick}
+            tickLine={false}
+            axisLine={axisLine}
+            interval="preserveStartEnd"
+            minTickGap={18}
+            padding={{ left: 14, right: 22 }}
+            tickFormatter={(v: string) => shortLabel(v)}
+          />
           <YAxis
             tick={axisTick}
             tickLine={false}
             axisLine={false}
-            width={38}
-            domain={[0, (max: number) => Math.max(critical * 1.3, Math.ceil(max * 10) / 10)]}
-            tickFormatter={(v: number) => v.toFixed(2)}
+            width={34}
+            domain={[0, top]}
+            ticks={ticks}
+            interval={0}
+            tickFormatter={format}
           />
           {[
             { y: warning, label: `warn ${warning}` },
@@ -111,20 +125,8 @@ export function DriftTimeline({ points, selectedId, warning, critical, onSelect 
             strokeWidth={2}
             dot={dot(VIZ.accent)}
             activeDot={{ r: 6, fill: VIZ.accent, stroke: VIZ.surface, strokeWidth: 2 }}
-            isAnimationActive
+            isAnimationActive={animate}
             animationDuration={1500}
-            animationEasing="ease-out"
-          />
-          <Line
-            type="monotone"
-            dataKey="drift_score"
-            stroke={VIZ.current}
-            strokeWidth={2}
-            dot={dot(VIZ.current)}
-            activeDot={{ r: 6, fill: VIZ.current, stroke: VIZ.surface, strokeWidth: 2 }}
-            isAnimationActive
-            animationDuration={1500}
-            animationBegin={250}
             animationEasing="ease-out"
           />
         </LineChart>

@@ -3,8 +3,6 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_DEV_FALLBACK_SEED = "driftwatch-insecure-dev-only-key-do-not-use-in-production"
-
 
 class Settings(BaseSettings):
     """Application settings, loaded from environment variables (and backend/.env locally)."""
@@ -22,40 +20,43 @@ class Settings(BaseSettings):
     db_max_overflow: int = 10
     db_init_max_attempts: int = 8
     db_init_retry_seconds: float = 2.0
-    db_ssl_mode: str | None = None  # e.g. "require", "verify-full"
-    db_statement_timeout_ms: int = 30000
 
-    # --- Security & Authentication ---
-    # Secure-by-default: require authentication on all /api/v1 routes except /health* and /auth/*.
-    auth_required: bool = True
-    jwt_secret_key: str = ""
-    jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 15
-    refresh_token_expire_days: int = 7
-
-    # Application-level encryption for PII and stored datasets/batches.
-    data_encryption_key: str = ""
-    encrypt_stored_files: bool = True
-
-    # Cookie & transport security (automatically hardened when ENVIRONMENT=production).
-    cookie_secure: bool | None = None
-    cookie_samesite: str = "lax"
-    hsts_enabled: bool | None = None
-    docs_enabled: bool | None = None
-
-    # Rate limiting & brute-force protection.
-    rate_limit_auth_requests: int = 10
-    rate_limit_window_seconds: int = 60
-    max_failed_logins: int = 5
-    lockout_minutes: int = 15
-
-    # Registration & optional initial admin bootstrap via environment variables.
-    allow_self_registration: bool = True
-    bootstrap_admin_email: str | None = None
-    bootstrap_admin_password: str | None = None
-
-    # Optional legacy/automation shared secret. When set, X-API-Key is also accepted.
+    # ---- Security -------------------------------------------------------------------------
+    # Users sign in with email + password and get an opaque, revocable session in an HttpOnly
+    # cookie. AUTH_ENABLED=false (development only) leaves the API open, as in Stages 1-6.
+    auth_enabled: bool = True
+    # Signs short-lived download links. REQUIRED (32+ chars) in production; a random per-process
+    # value is used in development, so links die on restart.
+    secret_key: str = ""
+    # Optional machine credential for scripts (X-API-Key header only; never a query string).
+    # It grants the `editor` role, never `admin`.
     api_key: str | None = None
+    # First admin, created at startup when no users exist. In development a missing password is
+    # generated and printed once to the log; in production it must be provided.
+    admin_email: str = "admin@driftwatch.local"
+    admin_password: str | None = None
+    session_ttl_hours: float = 12.0  # absolute lifetime
+    session_idle_minutes: float = 120.0  # sign out after this much inactivity
+    cookie_secure: bool = False  # must be true behind HTTPS (enforced in production)
+    cookie_samesite: str = "lax"
+    login_max_attempts: int = 5
+    login_lockout_minutes: float = 15.0
+    login_rate_per_minute: int = 10  # per client IP
+    rate_limit_per_minute: int = 300  # per client IP, whole API
+    upload_rate_per_minute: int = 30  # per client IP, file uploads
+    trusted_proxy_count: int = 0  # hops of X-Forwarded-For to trust (0 = use the socket peer)
+    allowed_hosts: str = "*"  # comma-separated Host header allow-list; set in production
+    docs_enabled: bool = True  # Swagger/OpenAPI UI; disabled in production
+    audit_retention_days: int = 180  # audit rows older than this are deleted daily
+
+    # ---- Retrain trigger ------------------------------------------------------------------
+    retrain_webhook_url: str | None = None
+    retrain_webhook_secret: str | None = None  # HMAC key; receivers verify the signature
+    retrain_webhook_timeout: float = 10.0
+    retrain_auto: bool = False  # fire automatically when a batch reaches "Act now"
+    retrain_cooldown_hours: float = 24.0
+    retrain_link_ttl_minutes: float = 30.0  # lifetime of the single-use dataset link
+    public_base_url: str = "http://localhost:8000"  # how the training job reaches this API
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
@@ -96,58 +97,41 @@ class Settings(BaseSettings):
         return self.inbox_dir or (self.storage_dir / "inbox")
 
     @property
+    def is_production(self) -> bool:
+        return self.environment.lower() in {"production", "prod"}
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
+
+    def production_problems(self) -> list[str]:
+        """Settings that must never ship to production. Empty list = acceptable."""
+        problems = []
+        if not self.auth_enabled:
+            problems.append("AUTH_ENABLED must be true")
+        if len(self.secret_key) < 32:
+            problems.append("SECRET_KEY must be set to a random value of at least 32 characters")
+        if not self.cookie_secure:
+            problems.append("COOKIE_SECURE must be true (serve the app over HTTPS)")
+        if self.allowed_host_list in ([], ["*"]):
+            problems.append("ALLOWED_HOSTS must list your real hostname(s), not *")
+        if any(o in {"*", "null"} or o.startswith("http://") for o in self.cors_origin_list):
+            problems.append("CORS_ORIGINS must be explicit https:// origins")
+        if self.admin_password is not None and len(self.admin_password) < 12:
+            problems.append("ADMIN_PASSWORD must be at least 12 characters")
+        if self.retrain_webhook_url and not self.retrain_webhook_url.startswith("https://"):
+            problems.append("RETRAIN_WEBHOOK_URL must use https://")
+        if self.retrain_webhook_url and not self.retrain_webhook_secret:
+            problems.append("RETRAIN_WEBHOOK_SECRET is required when a retrain webhook is set")
+        return problems
+
+    @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
-
-    @property
-    def is_production(self) -> bool:
-        return self.environment.lower() == "production"
-
-    @property
-    def is_cookie_secure(self) -> bool:
-        return self.cookie_secure if self.cookie_secure is not None else self.is_production
-
-    @property
-    def is_hsts_enabled(self) -> bool:
-        return self.hsts_enabled if self.hsts_enabled is not None else self.is_production
-
-    @property
-    def is_docs_enabled(self) -> bool:
-        return self.docs_enabled if self.docs_enabled is not None else not self.is_production
-
-    @property
-    def effective_jwt_secret(self) -> str:
-        return self.jwt_secret_key or _DEV_FALLBACK_SEED
-
-    @property
-    def effective_encryption_secret(self) -> str:
-        return self.data_encryption_key or self.jwt_secret_key or _DEV_FALLBACK_SEED
-
-    def validate_security_settings(self) -> list[str]:
-        """Validate security configuration; raise in production if unsafe, return warnings in dev."""
-        warnings: list[str] = []
-        if "*" in self.cors_origin_list:
-            msg = "CORS_ORIGINS must not contain '*' when credentials are enabled."
-            if self.is_production:
-                raise RuntimeError(msg)
-            warnings.append(msg)
-        if not self.jwt_secret_key or len(self.jwt_secret_key) < 32:
-            msg = "JWT_SECRET_KEY must be set to at least 32 characters."
-            if self.is_production:
-                raise RuntimeError(msg)
-            warnings.append(f"{msg} Using insecure development fallback.")
-        if not self.data_encryption_key or len(self.data_encryption_key) < 32:
-            msg = "DATA_ENCRYPTION_KEY must be set to at least 32 characters."
-            if self.is_production:
-                raise RuntimeError(msg)
-            warnings.append(f"{msg} Using development fallback.")
-        if self.is_production and not self.auth_required:
-            raise RuntimeError("AUTH_REQUIRED must be true in production.")
-        return warnings
 
 
 @lru_cache

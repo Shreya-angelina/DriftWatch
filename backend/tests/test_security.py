@@ -1,281 +1,359 @@
-"""Security, authentication, authorization, encryption, audit, and privacy tests."""
+"""Authentication, roles, CSRF, lockout, audit and the signed retrain trigger."""
 
+import io
+
+import pandas as pd
 import pytest
+from sqlalchemy import select
 
-from app.core.config import Settings, settings
-from app.core.security import auth_rate_limiter, is_encrypted_bytes
-from app.models.enums import UserRole
-from app.models.security import User
-from app.services import storage
-from scripts.demo_data import MODEL_CONTRACT
-from tests.conftest import csv_file
+from app.core import security
+from app.core.config import settings
+from app.db import session as db_session
+from app.models import AuditEvent, RetrainJob
+from app.services import auth as auth_service
+from app.services import retrain as retrain_service
+from tests.test_api import API, onboard, upload_batch
 
-API = "/api/v1"
-STRONG_PW = "Str0ng!Pass#2026"
+PW = "correct horse battery"
 
 
 @pytest.fixture
-def sec_client(client, monkeypatch):
-    auth_rate_limiter.reset()
-    monkeypatch.setattr(settings, "auth_required", True)
-    monkeypatch.setattr(settings, "jwt_secret_key", "test-jwt-secret-key-at-least-32-chars!!")
-    monkeypatch.setattr(settings, "data_encryption_key", "test-data-encryption-key-32-chars!!")
-    monkeypatch.setattr(settings, "encrypt_stored_files", True)
+def secured(client, monkeypatch):
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "secret_key", "k" * 40)
+    monkeypatch.setattr(security, "_secret", None)
+    with db_session.SessionLocal() as db:
+        for email, role in [
+            ("admin@x.io", "admin"),
+            ("ed@x.io", "editor"),
+            ("view@x.io", "viewer"),
+        ]:
+            auth_service.create_user(db, email, PW, role)
     return client
 
 
-def _csrf_headers(client):
-    token = client.cookies.get("dw_csrf_token", "")
-    return {"X-CSRF-Token": token} if token else {}
+def login(client, email="admin@x.io", password=PW):
+    res = client.post(f"{API}/auth/login", json={"email": email, "password": password})
+    return res
 
 
-def _register(client, email: str, password: str = STRONG_PW, full_name: str = "Test User"):
-    res = client.post(
-        f"{API}/auth/register",
-        json={"email": email, "password": password, "full_name": full_name, "consent_given": True},
+def csrf(client, email="admin@x.io"):
+    res = login(client, email)
+    assert res.status_code == 200, res.text
+    return {"X-CSRF-Token": res.json()["csrf_token"]}
+
+
+# ------------------------------------------------------------------ login
+
+
+def test_everything_requires_sign_in_except_health_and_login(secured):
+    assert secured.get(f"{API}/health/live").status_code == 200
+    for path in ("/models", "/alerts", "/overview/summary", "/auth/me", "/admin/users", "/inbox"):
+        assert secured.get(f"{API}{path}").status_code == 401, path
+    assert secured.get(f"{API}/retrain/download?token=" + "x" * 30).status_code == 404
+
+
+def test_login_sets_hardened_cookie_and_never_returns_hash(secured):
+    res = login(secured)
+    assert res.status_code == 200
+    cookie = res.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie
+    assert "password" not in res.text and "argon2" not in res.text
+    assert secured.get(f"{API}/auth/me").json()["user"]["email"] == "admin@x.io"
+
+
+def test_wrong_password_and_unknown_user_look_identical(secured):
+    a = login(secured, "admin@x.io", "wrong-password-123")
+    b = login(secured, "nobody@x.io", "wrong-password-123")
+    assert a.status_code == b.status_code == 401
+    assert a.json() == b.json()
+
+
+def test_account_locks_after_repeated_failures_even_with_right_password(secured, monkeypatch):
+    monkeypatch.setattr(settings, "login_max_attempts", 3)
+    for _ in range(3):
+        assert login(secured, "ed@x.io", "bad-password-123").status_code == 401
+    assert login(secured, "ed@x.io").status_code == 401  # correct password, still locked
+    with db_session.SessionLocal() as db:
+        events = {e.action for e in db.scalars(select(AuditEvent))}
+    assert {"auth.login", "auth.locked"} <= events
+
+
+def test_login_is_rate_limited_per_ip(secured, monkeypatch):
+    monkeypatch.setattr(settings, "login_rate_per_minute", 3)
+    codes = [login(secured, "nobody@x.io", "x" * 12).status_code for _ in range(6)]
+    assert 429 in codes
+
+
+def test_logout_revokes_the_session(secured):
+    headers = csrf(secured)
+    assert secured.post(f"{API}/auth/logout", headers=headers).status_code == 204
+    assert secured.get(f"{API}/models").status_code == 401
+
+
+def test_sessions_expire_when_idle(secured, monkeypatch):
+    csrf(secured)
+    monkeypatch.setattr(settings, "session_idle_minutes", -1)
+    assert secured.get(f"{API}/models").status_code == 401
+
+
+# ---------------------------------------------------------------- csrf/roles
+
+
+def test_writes_need_the_csrf_token(secured):
+    csrf(secured)  # cookie is now stored; send a write WITHOUT the header
+    res = secured.post(f"{API}/models", json={})
+    assert res.status_code == 403 and res.json()["error"]["code"] == "forbidden"
+
+
+def test_cross_origin_writes_are_refused(secured):
+    headers = csrf(secured) | {"Origin": "https://evil.example"}
+    assert secured.post(f"{API}/models", json={}, headers=headers).status_code == 403
+
+
+def test_viewer_reads_only_editor_writes_admin_deletes(secured, demo_frames):
+    h = csrf(secured, "admin@x.io")
+    model, _, _ = onboard_secured(secured, demo_frames, h)
+    secured.post(f"{API}/auth/logout", headers=h)
+
+    hv = csrf(secured, "view@x.io")
+    assert secured.get(f"{API}/models").status_code == 200
+    assert (
+        secured.patch(
+            f"{API}/models/{model['id']}", json={"description": "x"}, headers=hv
+        ).status_code
+        == 403
     )
-    assert res.status_code == 201, res.text
-    return res.json()
+    secured.post(f"{API}/auth/logout", headers=hv)
+
+    he = csrf(secured, "ed@x.io")
+    ok = secured.patch(f"{API}/models/{model['id']}", json={"description": "x"}, headers=he)
+    assert ok.status_code == 200
+    assert secured.delete(f"{API}/models/{model['id']}", headers=he).status_code == 403
+    assert secured.get(f"{API}/admin/users").status_code == 403
 
 
-# ------------------------------------------------------------------ Auth & OWASP
+def onboard_secured(client, frames, headers):
+    """onboard() issues bare requests; replay its calls with the CSRF header attached."""
+    original = client.headers.copy()
+    client.headers.update(headers)
+    try:
+        return onboard(client, frames)
+    finally:
+        client.headers.clear()
+        client.headers.update(original)
 
 
-def test_auth_required_blocks_unauthenticated_and_sets_security_headers(sec_client):
-    live = sec_client.get(f"{API}/health/live")
-    assert live.status_code == 200
-    assert live.headers["X-Content-Type-Options"] == "nosniff"
-    assert live.headers["X-Frame-Options"] == "DENY"
-    assert "default-src 'none'" in live.headers["Content-Security-Policy"]
-
-    status_res = sec_client.get(f"{API}/auth/status")
-    assert status_res.status_code == 200
-    assert status_res.json()["auth_required"] is True
-    assert status_res.json()["authenticated"] is False
-
-    for path in ("/models", "/alerts", "/overview/summary", "/audit-logs", "/privacy/me/export"):
-        assert sec_client.get(f"{API}{path}").status_code == 401
+def test_viewers_cannot_build_or_download_retraining_sets(secured, demo_frames):
+    h = csrf(secured, "admin@x.io")
+    model, _, _ = onboard_secured(secured, demo_frames, h)
+    secured.post(f"{API}/auth/logout", headers=h)
+    csrf(secured, "view@x.io")
+    for tail in ("retrain-preview", "retrain-dataset"):
+        assert secured.get(f"{API}/models/{model['id']}/{tail}").status_code == 403
 
 
-def test_weak_password_rejected_and_first_user_is_admin(sec_client):
-    weak = sec_client.post(
-        f"{API}/auth/register",
-        json={"email": "admin@example.com", "password": "short"},
+def test_login_refuses_cross_origin_posts(secured):
+    res = secured.post(
+        f"{API}/auth/login",
+        json={"email": "admin@x.io", "password": PW},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert res.status_code == 403
+
+
+def test_api_key_is_editor_only_and_header_only(secured, monkeypatch):
+    monkeypatch.setattr(settings, "api_key", "svc-key")
+    assert secured.get(f"{API}/models", headers={"X-API-Key": "svc-key"}).status_code == 200
+    assert secured.get(f"{API}/admin/users", headers={"X-API-Key": "svc-key"}).status_code == 403
+    assert (
+        secured.delete(
+            f"{API}/models/{'0' * 8}-0000-0000-0000-{'0' * 12}", headers={"X-API-Key": "svc-key"}
+        ).status_code
+        == 403
+    )
+
+
+# ----------------------------------------------------------- admin / privacy
+
+
+def test_admin_user_management_and_guardrails(secured):
+    h = csrf(secured)
+    made = secured.post(
+        f"{API}/admin/users", json={"email": "N@X.io", "password": PW, "role": "viewer"}, headers=h
+    )
+    assert made.status_code == 201 and made.json()["email"] == "n@x.io"
+    weak = secured.post(
+        f"{API}/admin/users",
+        json={"email": "w@x.io", "password": "short", "role": "viewer"},
+        headers=h,
     )
     assert weak.status_code == 422
-
-    admin = _register(sec_client, "admin@example.com")
-    assert admin["role"] == "admin"
-
-    # Clear cookies before registering second user
-    sec_client.cookies.clear()
-    editor = _register(sec_client, "editor@example.com")
-    assert editor["role"] == "editor"
-
-
-def test_csrf_required_on_cookie_mutations(sec_client):
-    _register(sec_client, "csrf@example.com")
-
-    # Missing X-CSRF-Token header -> 403
-    denied = sec_client.post(f"{API}/models", json={"name": "m1", **MODEL_CONTRACT})
-    assert denied.status_code == 403
-    assert "CSRF" in denied.json()["error"]["message"]
-
-    # With matching X-CSRF-Token -> 201
-    allowed = sec_client.post(
-        f"{API}/models",
-        json={"name": "m1", **MODEL_CONTRACT},
-        headers=_csrf_headers(sec_client),
+    me = secured.get(f"{API}/auth/me").json()["user"]["id"]
+    assert (
+        secured.patch(f"{API}/admin/users/{me}", json={"role": "viewer"}, headers=h).status_code
+        == 409
     )
-    assert allowed.status_code == 201
+    assert secured.delete(f"{API}/admin/users/{me}", headers=h).status_code == 409
+    assert "password" not in secured.get(f"{API}/admin/users").text
 
 
-def test_account_lockout_and_rate_limiting(sec_client, monkeypatch):
-    monkeypatch.setattr(settings, "max_failed_logins", 3)
-    monkeypatch.setattr(settings, "rate_limit_auth_requests", 20)
-    _register(sec_client, "lock@example.com")
-    sec_client.cookies.clear()
+def test_deleting_a_user_anonymises_their_audit_trail(secured):
+    h = csrf(secured)
+    uid = secured.post(
+        f"{API}/admin/users",
+        json={"email": "gone@x.io", "password": PW, "role": "viewer"},
+        headers=h,
+    ).json()["id"]
+    secured.post(f"{API}/auth/logout", headers=h)
+    csrf(secured, "gone@x.io")
+    h = csrf(secured, "admin@x.io")
+    assert secured.delete(f"{API}/admin/users/{uid}", headers=h).status_code == 204
+    with db_session.SessionLocal() as db:
+        emails = [e.email for e in db.scalars(select(AuditEvent))]
+    assert "gone@x.io" not in emails
 
-    for _ in range(3):
-        res = sec_client.post(
-            f"{API}/auth/login", json={"email": "lock@example.com", "password": "Wrong!Password1"}
+
+def test_changing_password_ends_other_sessions(secured):
+    h = csrf(secured, "ed@x.io")
+    other = secured.__class__(secured.app)
+    assert login(other, "ed@x.io").status_code == 200
+    res = secured.post(
+        f"{API}/auth/change-password",
+        json={"current_password": PW, "new_password": "a brand new passphrase"},
+        headers=h,
+    )
+    assert res.status_code == 204
+    assert other.get(f"{API}/models").status_code == 401
+    assert secured.get(f"{API}/models").status_code == 200
+
+
+def test_writes_are_audited_without_bodies(secured, demo_frames):
+    h = csrf(secured)
+    secured.post(
+        f"{API}/models", json={"name": "SecretName123"}, headers=h
+    )  # invalid body, still logged
+    log = secured.get(f"{API}/admin/audit").json()
+    assert any(e["action"] == "api.write" and e["resource"] == "POST /models" for e in log)
+    assert "SecretName123" not in str(log)
+
+
+def test_security_headers_on_every_response(secured):
+    res = secured.get(f"{API}/models")  # a 401 still carries them
+    assert res.headers["x-content-type-options"] == "nosniff"
+    assert res.headers["x-frame-options"] == "DENY"
+    assert res.headers["cache-control"] == "no-store"
+    assert "default-src 'none'" in res.headers["content-security-policy"]
+
+
+def test_production_guard_rejects_unsafe_settings(monkeypatch):
+    monkeypatch.setattr(settings, "environment", "production")
+    problems = " ".join(settings.production_problems())
+    for needle in ("SECRET_KEY", "COOKIE_SECURE", "ALLOWED_HOSTS", "CORS_ORIGINS"):
+        assert needle in problems
+
+
+def test_password_policy():
+    for bad in ("short", "password1234", "aaaaaaaaaaaa", "alice-secret-1"):
+        with pytest.raises(Exception):  # noqa: B017
+            security.check_password_policy(bad, "alice@x.io")
+    security.check_password_policy("correct horse battery", "alice@x.io")
+
+
+def test_signed_links_expire_and_resist_tampering(monkeypatch):
+    monkeypatch.setattr(security, "_secret", b"s" * 32)
+    token = security.sign({"job": "1"}, 60)
+    assert security.verify(token)["job"] == "1"
+    assert security.verify(token[:-2] + "xx") is None
+    assert security.verify(security.sign({"job": "1"}, -1)) is None
+
+
+# ------------------------------------------------------------- retrain trigger
+
+
+@pytest.fixture
+def pipeline(monkeypatch):
+    calls = []
+
+    class Resp:
+        status_code = 202
+        is_success = True
+
+    def fake_post(url, content, headers, timeout, follow_redirects):
+        calls.append(
+            {"url": url, "body": content, "headers": headers, "redirects": follow_redirects}
         )
-        assert res.status_code == 401
+        return Resp()
 
-    locked = sec_client.post(
-        f"{API}/auth/login", json={"email": "lock@example.com", "password": STRONG_PW}
+    monkeypatch.setattr(settings, "retrain_webhook_url", "https://ci.example/hook")
+    monkeypatch.setattr(settings, "retrain_webhook_secret", "whsec")
+    monkeypatch.setattr(settings, "secret_key", "k" * 40)
+    monkeypatch.setattr(security, "_secret", None)
+    monkeypatch.setattr(retrain_service.httpx, "post", fake_post)
+    return calls
+
+
+def test_manual_retrain_sends_signed_webhook_and_single_use_link(client, demo_frames, pipeline):
+    import hashlib
+    import hmac
+    import json
+
+    model, _, _ = onboard(client, demo_frames)
+    assert client.post(f"{API}/models/{model['id']}/retrain").status_code == 409  # nothing analysed
+    upload_batch(client, model["id"], demo_frames["day3_severe_drift"], "severe")
+
+    res = client.post(f"{API}/models/{model['id']}/retrain", json={"batches": 1})
+    assert res.status_code == 202 and res.json()["status"] == "sent"
+
+    call = pipeline[0]
+    assert call["redirects"] is False
+    stamp, sig = (
+        call["headers"]["X-DriftWatch-Timestamp"],
+        call["headers"]["X-DriftWatch-Signature"],
     )
-    assert locked.status_code == 429
+    expected = hmac.new(b"whsec", stamp.encode() + b"." + call["body"], hashlib.sha256).hexdigest()
+    assert sig == "sha256=" + expected
+    url = json.loads(call["body"])["dataset"]["url"]
+    token = url.split("token=")[1]
 
-    # Rate limit check
-    monkeypatch.setattr(settings, "rate_limit_auth_requests", 2)
-    auth_rate_limiter.reset()
-    sec_client.post(f"{API}/auth/login", json={"email": "nobody@example.com", "password": "x"})
-    sec_client.post(f"{API}/auth/login", json={"email": "nobody@example.com", "password": "x"})
-    limited = sec_client.post(
-        f"{API}/auth/login", json={"email": "nobody@example.com", "password": "x"}
-    )
-    assert limited.status_code == 429
+    first = client.get(f"{API}/retrain/download", params={"token": token})
+    assert first.status_code == 200
+    frame = pd.read_csv(io.StringIO(first.text))
+    assert "sample_weight" in frame and (frame["source"] == "severe").any()
+    assert client.get(f"{API}/retrain/download", params={"token": token}).status_code == 404
 
-
-def test_refresh_token_rotation_and_reuse_detection(sec_client):
-    _register(sec_client, "rot@example.com")
-    old_refresh = sec_client.cookies.get("dw_refresh_token")
-    assert old_refresh
-
-    refreshed = sec_client.post(f"{API}/auth/refresh", headers=_csrf_headers(sec_client))
-    assert refreshed.status_code == 200
-    new_refresh = sec_client.cookies.get("dw_refresh_token")
-    assert new_refresh and new_refresh != old_refresh
-
-    # Reusing the old refresh token triggers theft detection and revokes all sessions
-    sec_client.cookies.set("dw_refresh_token", old_refresh)
-    reuse = sec_client.post(f"{API}/auth/refresh", headers=_csrf_headers(sec_client))
-    assert reuse.status_code == 401
-
-    sec_client.cookies.set("dw_refresh_token", new_refresh)
-    after_revoke = sec_client.post(f"{API}/auth/refresh", headers=_csrf_headers(sec_client))
-    assert after_revoke.status_code == 401
+    again = client.post(f"{API}/models/{model['id']}/retrain")  # inside the manual minimum gap
+    assert again.status_code == 409
 
 
-def test_production_config_validation():
-    bad = Settings(environment="production", jwt_secret_key="short", data_encryption_key="")
-    with pytest.raises(RuntimeError):
-        bad.validate_security_settings()
-
-    wildcard = Settings(
-        environment="production",
-        jwt_secret_key="x" * 32,
-        data_encryption_key="y" * 32,
-        cors_origins="*",
-    )
-    with pytest.raises(RuntimeError):
-        wildcard.validate_security_settings()
-
-    good = Settings(
-        environment="production",
-        jwt_secret_key="x" * 32,
-        data_encryption_key="y" * 32,
-        cors_origins="https://driftwatch.example.com",
-    )
-    assert good.validate_security_settings() == []
+def test_retrain_needs_configuration_and_editor_role(client, demo_frames, monkeypatch):
+    model, _, _ = onboard(client, demo_frames)
+    monkeypatch.setattr(settings, "retrain_webhook_url", None)
+    assert client.post(f"{API}/models/{model['id']}/retrain").status_code == 409
+    overview = client.get(f"{API}/models/{model['id']}/retrain-jobs").json()
+    assert overview["configured"] is False and overview["jobs"] == []
 
 
-# ------------------------------------------------------------------ RBAC & IDOR
+def test_auto_retrain_fires_once_then_respects_cooldown(client, demo_frames, pipeline, monkeypatch):
+    monkeypatch.setattr(settings, "retrain_auto", True)
+    model, _, _ = onboard(client, demo_frames)
+    upload_batch(client, model["id"], demo_frames["day3_severe_drift"], "severe")
+    assert len(pipeline) == 1
+    upload_batch(client, model["id"], demo_frames["day3_severe_drift"], "severe again")
+    assert len(pipeline) == 1  # cooldown
+    with db_session.SessionLocal() as db:
+        jobs = list(db.scalars(select(RetrainJob)))
+    assert [j.trigger for j in jobs] == ["auto"]
 
 
-def test_model_ownership_sharing_and_rbac(sec_client):
-    _register(sec_client, "admin@example.com")
-    sec_client.cookies.clear()
-    _register(sec_client, "owner@example.com")
-    model = sec_client.post(
-        f"{API}/models",
-        json={"name": "private-churn", **MODEL_CONTRACT, "visibility": "private"},
-        headers=_csrf_headers(sec_client),
-    ).json()
+def test_failed_webhook_is_recorded_without_leaking_the_url(
+    client, demo_frames, pipeline, monkeypatch
+):
+    def boom(*a, **k):
+        raise retrain_service.httpx.ConnectError("secret-host.internal refused")
 
-    # Other editor cannot see or modify owner's private model
-    sec_client.cookies.clear()
-    _register(sec_client, "other@example.com")
-    assert sec_client.get(f"{API}/models").json() == []
-    assert sec_client.get(f"{API}/models/{model['id']}").status_code == 403
-    assert (
-        sec_client.patch(
-            f"{API}/models/{model['id']}",
-            json={"description": "hacked"},
-            headers=_csrf_headers(sec_client),
-        ).status_code
-        == 403
-    )
-    # Non-admin cannot access audit logs or inbox
-    assert sec_client.get(f"{API}/audit-logs").status_code == 403
-    assert sec_client.get(f"{API}/inbox").status_code == 403
-
-    # Owner grants viewer access to other@example.com
-    sec_client.post(
-        f"{API}/auth/login", json={"email": "owner@example.com", "password": STRONG_PW}
-    )
-    grant = sec_client.post(
-        f"{API}/models/{model['id']}/access",
-        json={"email": "other@example.com", "permission": "viewer"},
-        headers=_csrf_headers(sec_client),
-    )
-    assert grant.status_code == 201
-
-    sec_client.post(
-        f"{API}/auth/login", json={"email": "other@example.com", "password": STRONG_PW}
-    )
-    assert sec_client.get(f"{API}/models/{model['id']}").status_code == 200
-    assert (
-        sec_client.patch(
-            f"{API}/models/{model['id']}",
-            json={"description": "still-forbidden"},
-            headers=_csrf_headers(sec_client),
-        ).status_code
-        == 403
-    )
-
-
-# ------------------------------------------------------------------ Encryption, Audit & Privacy
-
-
-def test_file_encryption_pii_protection_audit_and_privacy(sec_client, demo_frames, pg_engine):
-    admin = _register(sec_client, "privacy@example.com", full_name="Ada Lovelace")
-
-    # Verify PII is encrypted in DB
-    from sqlalchemy import select
-    from sqlalchemy.orm import Session
-
-    with Session(pg_engine) as db:
-        row = db.scalar(select(User).where(User.id == admin["id"]))
-        assert row is not None
-        assert "privacy@example.com" not in row.email_encrypted
-        assert "Ada Lovelace" not in (row.full_name_encrypted or "")
-
-    # Upload dataset -> verify encrypted on disk
-    model = sec_client.post(
-        f"{API}/models",
-        json={"name": "enc-model", **MODEL_CONTRACT},
-        headers=_csrf_headers(sec_client),
-    ).json()
-    ds = sec_client.post(
-        f"{API}/models/{model['id']}/datasets",
-        files=csv_file(demo_frames["reference"]),
-        headers=_csrf_headers(sec_client),
-    )
-    assert ds.status_code == 201
-    stored_path = storage.resolve(ds.json()["storage_path"])
-    raw_disk = stored_path.read_bytes()
-    assert is_encrypted_bytes(raw_disk)
-    assert b"income" not in raw_disk  # plaintext column names not visible on disk
-
-    # Audit logs recorded
-    logs = sec_client.get(f"{API}/audit-logs").json()
-    actions = {entry["action"] for entry in logs}
-    assert {"auth.register", "model.create", "dataset.upload"} <= actions
-
-    # Personal API key works for Bearer/X-API-Key automation
-    key_res = sec_client.post(
-        f"{API}/auth/api-keys",
-        json={"name": "ci", "scopes": ["read"]},
-        headers=_csrf_headers(sec_client),
-    )
-    assert key_res.status_code == 201
-    raw_key = key_res.json()["secret_key"]
-
-    # Privacy export & preferences
-    export = sec_client.get(f"{API}/privacy/me/export").json()
-    assert export["user"]["email"] == "privacy@example.com"
-    assert len(export["owned_models"]) == 1
-
-    prefs = sec_client.patch(
-        f"{API}/privacy/me/preferences",
-        json={"data_retention_days": 180},
-        headers=_csrf_headers(sec_client),
-    )
-    assert prefs.status_code == 200 and prefs.json()["data_retention_days"] == 180
-
-    # Erase account -> revokes sessions and API keys
-    erased = sec_client.delete(f"{API}/privacy/me", headers=_csrf_headers(sec_client))
-    assert erased.status_code == 204
-    assert sec_client.get(f"{API}/models", headers={"X-API-Key": raw_key}).status_code == 401
+    monkeypatch.setattr(retrain_service.httpx, "post", boom)
+    model, _, _ = onboard(client, demo_frames)
+    upload_batch(client, model["id"], demo_frames["day3_severe_drift"], "severe")
+    job = client.post(f"{API}/models/{model['id']}/retrain").json()
+    assert job["status"] == "failed" and "secret-host" not in (job["error"] or "")

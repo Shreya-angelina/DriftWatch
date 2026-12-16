@@ -22,8 +22,8 @@ def test_api_key_protects_everything_but_health(client, monkeypatch):
     assert denied.status_code == 401 and denied.json()["error"]["code"] == "unauthorized"
     assert client.get(f"{API}/models", headers={"X-API-Key": "nope"}).status_code == 401
     assert client.get(f"{API}/models", headers={"X-API-Key": "s3cret"}).status_code == 200
-    # Browser-opened links (Evidently report) cannot send headers.
-    assert client.get(f"{API}/models?api_key=s3cret").status_code == 200
+    # A key in the URL would leak into logs and history, so it is never accepted.
+    assert client.get(f"{API}/models?api_key=s3cret").status_code == 401
     assert client.get(f"{API}/alerts").status_code == 401
 
 

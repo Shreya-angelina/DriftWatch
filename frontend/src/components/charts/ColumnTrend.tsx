@@ -5,7 +5,7 @@ import { formatNum } from '@/lib/format'
 import { VIZ } from '@/lib/severity'
 import type { ColumnHistoryPoint } from '@/types/api'
 
-import { axisLine, axisTick, cursorStyle, TooltipRow, TooltipShell } from './shared'
+import { axisLine, axisTick, cursorStyle, TooltipRow, TooltipShell, shortLabel } from './shared'
 
 function Tip({ active, payload }: { active?: boolean; payload?: { payload: ColumnHistoryPoint }[] }) {
   const p = payload?.[0]?.payload
@@ -26,7 +26,7 @@ export function ColumnTrend({ points, warning = 0.1, critical = 0.25 }: { points
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={points} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
           <CartesianGrid stroke={VIZ.grid} vertical={false} />
-          <XAxis dataKey="name" tick={axisTick} tickLine={false} axisLine={axisLine} interval="preserveStartEnd" />
+          <XAxis dataKey="name" tick={axisTick} tickLine={false} axisLine={axisLine} interval="preserveStartEnd" minTickGap={18} padding={{ left: 14, right: 22 }} tickFormatter={(v: string) => shortLabel(v)} />
           <YAxis
             tick={axisTick}
             tickLine={false}
