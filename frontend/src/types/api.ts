@@ -380,7 +380,8 @@ export interface RetrainJob {
   id: string
   batch_id: string | null
   trigger: 'manual' | 'auto'
-  status: 'sent' | 'failed'
+  status: 'sent' | 'completed' | 'failed'
+  options?: { result?: { metrics: Record<string, number>; train_rows: number; holdout_rows: number; algorithm: string } }
   http_status: number | null
   error: string | null
   requested_by: string | null
@@ -390,6 +391,7 @@ export interface RetrainJob {
 
 export interface RetrainOverview {
   configured: boolean
+  mode: 'webhook' | 'builtin'
   auto: boolean
   cooldown_hours: number
   jobs: RetrainJob[]

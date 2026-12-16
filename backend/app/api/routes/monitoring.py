@@ -207,7 +207,8 @@ def retrain_jobs(model_id: uuid.UUID, db: Session = Depends(get_db)):
     model_service.get_model(db, model_id)
     return RetrainOverview(
         configured=retrain_service.configured(),
-        auto=settings.retrain_auto and retrain_service.configured(),
+        mode=retrain_service.mode(),
+        auto=settings.retrain_auto,
         cooldown_hours=settings.retrain_cooldown_hours,
         jobs=retrain_service.list_jobs(db, model_id),
     )

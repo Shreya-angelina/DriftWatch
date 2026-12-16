@@ -29,14 +29,19 @@ const CATEGORY: Record<MitigationCategory, string> = {
   investigate: 'Investigate',
 }
 
+function summarise(r?: { metrics: Record<string, number>; holdout_rows: number }) {
+  if (!r) return 'trained'
+  const [k, v] = Object.entries(r.metrics)[0] ?? ['', 0]
+  return `candidate ready · ${k} ${v.toFixed(3)}`
+}
+
 function RetrainPipeline({ modelId, options, ready }: { modelId: string; options: RetrainOptions; ready: boolean }) {
   const { can } = useAuth()
   const jobs = useRetrainJobs(modelId)
   const request = useRequestRetrain(modelId)
   const o = jobs.data
-  const blocked = !o?.configured
-    ? 'Not configured. Set RETRAIN_WEBHOOK_URL on the backend to connect your training pipeline.'
-    : !can('editor')
+  const builtin = o?.mode !== 'webhook'
+  const blocked = !can('editor')
       ? 'Editors and admins can trigger retrains.'
       : !ready
         ? 'Analyse a batch first.'
@@ -49,7 +54,9 @@ function RetrainPipeline({ modelId, options, ready }: { modelId: string; options
         description={
           o?.auto
             ? `Automatic: fires when a batch reaches “Act now” (at most once per ${o.cooldown_hours} h).`
-            : 'Send a signed request to your training pipeline with a one-time dataset link.'
+            : builtin
+              ? 'Trains a candidate model here on the weighted set and scores it on recent rows. Set RETRAIN_WEBHOOK_URL to use your own pipeline instead.'
+              : 'Send a signed request to your training pipeline with a one-time dataset link.'
         }
         action={<Rocket className="h-4 w-4 text-ink-muted" aria-hidden />}
       />
@@ -60,10 +67,10 @@ function RetrainPipeline({ modelId, options, ready }: { modelId: string; options
           disabled={Boolean(blocked) || request.isPending}
           title={blocked ?? undefined}
           onClick={() => {
-            if (window.confirm('Ask the training pipeline to retrain this model now?')) request.mutate(options)
+            if (window.confirm('Retrain this model now?')) request.mutate(options)
           }}
         >
-          {request.isPending ? 'Sending…' : 'Trigger retrain'}
+          {request.isPending ? (builtin ? 'Training…' : 'Sending…') : 'Trigger retrain'}
         </Button>
         {blocked && <p className="text-2xs text-ink-muted">{blocked}</p>}
         {request.isError && (
@@ -81,9 +88,15 @@ function RetrainPipeline({ modelId, options, ready }: { modelId: string; options
                 </span>
                 <span
                   title={j.error ?? (j.downloaded_at ? 'Dataset fetched by the pipeline' : 'Waiting for the pipeline to fetch the dataset')}
-                  className={j.status === 'sent' ? 'text-signal-emerald' : 'text-signal-crimson'}
+                  className={j.status === 'failed' ? 'text-signal-crimson' : 'text-signal-emerald'}
                 >
-                  {j.status === 'sent' ? (j.downloaded_at ? 'fetched' : 'sent') : 'failed'}
+                  {j.status === 'completed'
+                    ? summarise(j.options?.result)
+                    : j.status === 'sent'
+                      ? j.downloaded_at
+                        ? 'fetched'
+                        : 'sent'
+                      : 'failed'}
                 </span>
               </li>
             ))}

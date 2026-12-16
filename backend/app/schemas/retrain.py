@@ -28,6 +28,7 @@ class RetrainJobRead(ORMModel):
 
 class RetrainOverview(BaseModel):
     configured: bool
+    mode: str = "builtin"
     auto: bool
     cooldown_hours: float
     jobs: list[RetrainJobRead]

@@ -357,3 +357,22 @@ def test_failed_webhook_is_recorded_without_leaking_the_url(
     upload_batch(client, model["id"], demo_frames["day3_severe_drift"], "severe")
     job = client.post(f"{API}/models/{model['id']}/retrain").json()
     assert job["status"] == "failed" and "secret-host" not in (job["error"] or "")
+
+
+def test_builtin_retrain_trains_candidate_without_webhook(
+    client, demo_frames, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(settings, "retrain_webhook_url", None)
+    monkeypatch.setattr(settings, "storage_dir", tmp_path)
+    model, _, _ = onboard(client, demo_frames)
+    upload_batch(client, model["id"], demo_frames["day3_severe_drift"], "severe")
+
+    res = client.post(f"{API}/models/{model['id']}/retrain", json={"batches": 1})
+    assert res.status_code == 202, res.text
+    job = res.json()
+    assert job["status"] == "completed", job
+    result = job["options"]["result"]
+    assert result["train_rows"] > 0 and result["metrics"]
+    assert list((tmp_path / "candidates").glob("*.pkl"))
+    overview = client.get(f"{API}/models/{model['id']}/retrain-jobs").json()
+    assert overview["mode"] == "builtin" and overview["jobs"][0]["status"] == "completed"

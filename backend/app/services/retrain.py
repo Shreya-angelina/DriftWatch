@@ -1,18 +1,24 @@
-"""Hand a retrain request to the external training pipeline.
+"""Retrain a model, either through your own pipeline or with the built-in trainer.
 
-The pipeline receives a signed webhook and fetches the weighted training set through a
-single-use, short-lived link. Nothing here trains a model; DriftWatch only decides *when*.
+* **Webhook mode** (``RETRAIN_WEBHOOK_URL`` set): the pipeline receives a signed webhook and
+  fetches the weighted training set through a single-use, short-lived link.
+* **Built-in mode** (no webhook): DriftWatch fits a candidate scikit-learn model on the same
+  weighted set, scores it on a hold-out, and records the metrics on the job. This is a
+  *candidate* for comparison; it is not deployed anywhere automatically.
 """
 
 import hashlib
 import hmac
 import json
 import logging
+import pickle  # noqa: S403  # only ever written here, never loaded
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import numpy as np
+import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,11 +30,85 @@ from app.schemas.mitigation import RetrainPreview
 from app.services import mitigation
 
 logger = logging.getLogger(__name__)
-MANUAL_MIN_GAP = timedelta(minutes=5)  # stops accidental double-clicks and button mashing
+MANUAL_MIN_GAP = timedelta(minutes=5)
+MAX_TRAIN_ROWS = 50_000  # stops accidental double-clicks and button mashing
 
 
 def configured() -> bool:
     return bool(settings.retrain_webhook_url)
+
+
+def mode() -> str:
+    return "webhook" if configured() else "builtin"
+
+
+def _train_builtin(model: MLModel, frame: pd.DataFrame, job_id: uuid.UUID) -> dict:
+    """Fit a candidate on the weighted set and score it on a hold-out. Returns a metrics dict."""
+    from sklearn.compose import ColumnTransformer
+    from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+    from sklearn.metrics import accuracy_score, f1_score, mean_absolute_error, r2_score
+    from sklearn.model_selection import train_test_split
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import OrdinalEncoder
+
+    target = model.target_column
+    if not target or target not in frame:
+        raise ConflictError("This model has no target column, so it cannot be retrained.")
+    data = frame.drop(columns=["source"])
+    if len(data) > MAX_TRAIN_ROWS:
+        data = data.sample(MAX_TRAIN_ROWS, random_state=0)
+    weights = data.pop("sample_weight").to_numpy(dtype=float)
+    y = data.pop(target)
+    classification = model.task_type.value == "classification"
+    cats = [c for c in data.columns if not pd.api.types.is_numeric_dtype(data[c])]
+    nums = [c for c in data.columns if c not in cats]
+    if classification and y.nunique() < 2:
+        raise ConflictError("The retraining set has only one class, so it cannot be trained.")
+
+    pre = ColumnTransformer(
+        [
+            ("cat", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1), cats),
+            ("num", "passthrough", nums),
+        ]
+    )
+    est = (
+        HistGradientBoostingClassifier(max_iter=120, random_state=0, categorical_features=None)
+        if classification
+        else HistGradientBoostingRegressor(max_iter=120, random_state=0)
+    )
+    pipe = Pipeline([("pre", pre), ("model", est)])
+    # Hold out the *most recent* rows (the tail), since that is what the model must serve next.
+    split = max(int(len(data) * 0.8), 1)
+    x_tr, x_te = data.iloc[:split], data.iloc[split:]
+    y_tr, y_te = y.iloc[:split], y.iloc[split:]
+    if len(x_te) < 10:
+        x_tr, x_te, y_tr, y_te, w_tr, _ = train_test_split(
+            data, y, weights, test_size=0.2, random_state=0
+        )
+    else:
+        w_tr = weights[:split]
+    pipe.fit(x_tr, y_tr, model__sample_weight=w_tr)
+    pred = pipe.predict(x_te)
+    if classification:
+        metrics = {
+            "accuracy": float(accuracy_score(y_te, pred)),
+            "f1": float(f1_score(y_te, pred, average="weighted", zero_division=0)),
+        }
+    else:
+        metrics = {
+            "r2": float(r2_score(y_te, pred)),
+            "mae": float(mean_absolute_error(y_te, pred)),
+            "rmse": float(np.sqrt(np.mean((np.asarray(y_te) - pred) ** 2))),
+        }
+    out_dir = settings.storage_dir / "candidates"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / f"{job_id}.pkl").write_bytes(pickle.dumps(pipe))
+    return {
+        "metrics": metrics,
+        "train_rows": int(len(x_tr)),
+        "holdout_rows": int(len(x_te)),
+        "algorithm": type(est).__name__,
+    }
 
 
 def list_jobs(db: Session, model_id: uuid.UUID, limit: int = 20) -> list[RetrainJob]:
@@ -45,7 +125,7 @@ def list_jobs(db: Session, model_id: uuid.UUID, limit: int = 20) -> list[Retrain
 def _last_sent(db: Session, model_id: uuid.UUID) -> RetrainJob | None:
     return db.scalar(
         select(RetrainJob)
-        .where(RetrainJob.model_id == model_id, RetrainJob.status == "sent")
+        .where(RetrainJob.model_id == model_id, RetrainJob.status.in_(("sent", "completed")))
         .order_by(RetrainJob.created_at.desc())
         .limit(1)
     )
@@ -66,8 +146,6 @@ def trigger(
     recent_weight: float = 2.0,
     importance: bool = True,
 ) -> RetrainJob:
-    if not configured():
-        raise ConflictError("No retrain webhook is configured (set RETRAIN_WEBHOOK_URL).")
     last = _last_sent(db, model.id)
     if last is not None:
         age = datetime.now(UTC) - last.created_at
@@ -126,6 +204,20 @@ def trigger(
             "expires_in_seconds": int(ttl),
         },
     }
+    if not configured():
+        try:
+            frame, _ = mitigation.build_retrain_frame(db, model, batches, recent_weight, importance)
+            result = _train_builtin(model, frame, job.id)
+            job.status = "completed"
+            job.options = {**job.options, "result": result}
+        except ConflictError as exc:
+            job.error = str(exc)
+        except Exception:  # noqa: BLE001
+            job.error = "Training failed. See the server log."
+            logger.exception("Built-in retrain failed for model %s", model.id)
+        db.commit()
+        return job
+
     body = json.dumps(payload, separators=(",", ":")).encode()
     stamp = str(int(time.time()))
     headers = {
@@ -156,7 +248,7 @@ def trigger(
 
 def maybe_auto_trigger(db: Session, batch: MonitoringBatch) -> None:
     """Called after a batch completes. Never raises; failures only reach the log."""
-    if not (settings.retrain_auto and configured()):
+    if not settings.retrain_auto:
         return
     try:
         model = db.get(MLModel, batch.model_id)

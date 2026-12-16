@@ -110,20 +110,14 @@ export function Corners() {
       <AccountMenu />
 
       {onShowcase && (
-        <button
-          type="button"
-          onClick={() => go(SECTIONS[(active + 1) % SECTIONS.length].id)}
-          aria-label={`Section ${active + 1} of ${SECTIONS.length}: ${SECTIONS[active].label}. Go to the next section`}
-          title="Next section (J). K goes back, 1-5 jump."
-          className="group fixed bottom-4 left-4 z-50 flex items-baseline gap-2 rounded-full bg-white/60 px-3 py-1.5 font-mono text-xs backdrop-blur-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-signal-cyan md:bottom-7 md:left-8 md:bg-transparent md:p-0 md:backdrop-blur-none"
+        <div
+          aria-label={`Section ${active + 1} of ${SECTIONS.length}: ${SECTIONS[active].label}`}
+          className="fixed bottom-4 left-4 z-50 flex items-baseline gap-2 rounded-full bg-white/60 px-3 py-1.5 font-mono text-xs backdrop-blur-md md:bottom-7 md:left-8 md:bg-transparent md:p-0 md:backdrop-blur-none"
         >
           <span className="text-[22px] font-medium leading-none tracking-tight text-ink">{pad(active + 1)}</span>
           <span className="text-ink-faint">—</span>
           <span className="text-ink-muted">{pad(SECTIONS.length)}</span>
-          <kbd className="ml-2 hidden rounded border border-hairline px-1.5 py-0.5 text-[10px] text-ink-faint opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 md:inline">
-            J / K
-          </kbd>
-        </button>
+        </div>
       )}
     </>
   )
