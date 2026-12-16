@@ -1,126 +1,66 @@
 # DriftWatch
 
-### AI Model Reliability Monitoring
+**Know when your ML models stop being reliable, before your users do.**
 
-**Detect drift. Track performance. Monitor model reliability.**
+DriftWatch is a self-hosted platform for monitoring ML models in production. Freeze a baseline, run production batches through drift tests, track performance, get alerted, and retrain.
 
-DriftWatch is an AI model monitoring platform that helps identify when machine learning models become less reliable over time. It compares incoming production data against reference datasets, detects statistical drift, tracks model performance, and generates alerts when monitoring thresholds are exceeded.
+## Preiview
 
----
-
-## Preview
-
-<img width="959" height="496" alt="image" src="https://github.com/user-attachments/assets/d7598eca-2958-4b06-9d85-26c5b4a631e2" />
-
----
+<img width="959" height="497" alt="image" src="https://github.com/user-attachments/assets/1e5800d6-ed4a-4449-8241-eefe5e6719e8" />
 
 ## Features
 
-- **Model Registry** — Register and manage machine learning models.
-- **Baseline Management** — Establish reference profiles using uploaded datasets.
-- **Drift Detection** — Identify data distribution changes using PSI, KS, and Chi-square tests.
-- **Performance Monitoring** — Track model metrics using ground-truth data.
-- **Drift Analysis** — Investigate feature-level and prediction drift.
-- **Monitoring History** — Compare batches and track changes over time.
-- **Alert Management** — Configure thresholds and monitor critical changes.
-- **Interactive Dashboard** — Explore model health and monitoring insights through visual analytics.
+- **Drift detection:** PSI, KS test, and chi-square / Cramér's V per column. Batch health is the worst column.
+- **Performance tracking:** accuracy, F1, ROC-AUC (classification) or RMSE, MAE, R² (regression), compared with the baseline.
+- **Alerts:** rules run after every batch; optional Slack-compatible webhook.
+- **Mitigation tab:** prioritised, explained actions with an urgency level.
+- **Retraining:** a drift-aware weighted training set, a built-in trainer for a candidate model, or a signed webhook to your own pipeline.
+- **Secure by default:** sign-in with viewer / editor / admin roles, audit log, CSRF protection, rate limiting.
 
----
+**Stack:** React, Vite, TypeScript, Tailwind, Recharts · FastAPI, SQLAlchemy, Alembic · scikit-learn, pandas, SciPy, Evidently · PostgreSQL 16 · Docker Compose.
 
-## Tech Stack
+## Quick start
 
-| Category | Technologies |
-|---|---|
-| Frontend | React, TypeScript, Vite |
-| UI & Animation | Tailwind CSS, Framer Motion |
-| Data Visualization | Recharts |
-| Backend | Python, FastAPI |
-| Data Science | Pandas, NumPy, SciPy, Scikit-learn |
-| Drift Analysis | PSI, KS Test, Chi-square |
-| Database | PostgreSQL |
-| ORM & Migrations | SQLAlchemy, Alembic |
-| Deployment | Docker, Docker Compose |
-
----
-
-## How It Works
-
-1. **Register a model** and define its feature configuration.
-2. **Upload reference data** to establish a baseline.
-3. **Submit production batches** for monitoring.
-4. **Analyse drift** by comparing incoming data against the baseline.
-5. **Monitor performance** using available ground-truth labels.
-6. **Generate alerts** when configured thresholds are exceeded.
-
-### Drift Detection Methods
-
-| Method | What it detects |
-|---|---|
-| PSI | Changes in feature distributions |
-| KS Test | Differences between numerical distributions |
-| Chi-square | Changes in categorical distributions |
-
----
-
-## Architecture
-
-```text
-       React + TypeScript
-              │
-              ▼
-          FastAPI
-              │
-       ┌──────┴──────┐
-       ▼             ▼
-  PostgreSQL    Drift Engine
-                PSI / KS /
-                Chi-square
-       │             │
-       └──────┬──────┘
-              ▼
-       Monitoring & Alerts
-```
-
----
-
-## Getting Started
-
-**Prerequisites:** Docker Desktop and Git.
-
-Clone the repository:
+Requires Docker Desktop (or Docker Engine with Compose v2).
 
 ```bash
-git clone https://github.com/Shreya-angelina/DriftWatch.git
-cd DriftWatch
-```
-
-Configure environment variables:
-
-```bash
-cp .env.example .env
-```
-
-Start the application:
-
-```bash
+git clone https://github.com/Shreya-angelina/driftwatch.git
+cd driftwatch
+cp .env.example .env     # optional, defaults work
 docker compose up --build
 ```
 
-Access the application:
+Open http://localhost:5173 (API docs at http://localhost:8000/docs in development). Use `localhost` for both so the session cookie is sent.
 
-| Service | URL |
-|---|---|
-| Dashboard | http://localhost:5173 |
-| API Documentation | http://localhost:8000/docs |
+**Sign in** as `admin@driftwatch.local` with `ADMIN_PASSWORD` from `.env`. If it is empty, a random one is printed once:
 
----
+```bash
+docker compose logs backend | grep "generated password"
+```
 
-## Project Status
+**Load demo models:**
 
-DriftWatch includes its core backend, database integration, statistical drift detection engine, monitoring workflows, alert management, and interactive dashboard.
+```bash
+docker compose exec backend python -m scripts.seed_demo --suite --email admin@driftwatch.local
+```
 
-**Currently under active development.**
+**Add users:** profile menu → *Users & audit log*, or
+`docker compose exec backend python -m scripts.create_user --email you@example.com --role editor`
+(viewer reads, editor uploads and retrains, admin also deletes and manages users; passwords need 12+ characters).
 
----
+## Development and tests
 
-**DriftWatch — Monitor the drift. Protect the performance.**
+```bash
+cd backend && pip install -r requirements-dev.txt && uvicorn app.main:app --reload
+cd frontend && npm install && npm run dev
+
+# tests (backend integration tests need a database)
+cd backend && TEST_DATABASE_URL=postgresql+psycopg://driftwatch:driftwatch@localhost:5432/dw_test pytest
+cd frontend && npx tsc --noEmit && npx vitest run
+```
+
+## Troubleshooting
+
+- **Frontend won't start or a package is missing:** `docker compose up --build -V`
+- **Sign-in says the database rejected the query:** use the latest version (migration `0003` repairs the auth tables), or `docker compose down -v` to wipe data.
+- **Signed in but requests return 401:** open the app and API on the same hostname.
